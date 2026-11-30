@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Building2, DoorOpen, GitBranch, Upload, Trash2, Edit3, Plus, Check } from 'lucide-react';
+import { ArrowLeft, Building2, DoorOpen, GitBranch, Upload, Trash2, Edit3, Plus, Check, LogOut } from 'lucide-react';
 import { buildings, rooms } from '../data/campusData.js';
 import { nodes } from '../data/graphData.js';
+import { logout } from '../services/authService.js';
 
 const TABS = [
   { id: 'buildings', label: 'Buildings', icon: Building2 },
@@ -43,15 +44,20 @@ export default function Admin() {
 
       {/* Header */}
       <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3">
-        <button onClick={() => navigate('/')} className="p-2 rounded-xl hover:bg-gray-100 transition-colors">
+        <button onClick={() => navigate('/map')} className="p-2 rounded-xl hover:bg-gray-100 transition-colors">
           <ArrowLeft size={18} className="text-gray-600" />
         </button>
         <div>
           <h1 className="font-bold text-gray-900">Admin Dashboard</h1>
           <p className="text-xs text-gray-500">AccessPath – Sri Eshwar College</p>
         </div>
-        <div className="ml-auto bg-amber-50 border border-amber-200 rounded-lg px-3 py-1">
-          <p className="text-xs text-amber-700 font-medium">Demo Mode</p>
+        <div className="ml-auto flex items-center gap-2">
+          <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-1">
+            <p className="text-xs text-amber-700 font-medium">Demo Mode</p>
+          </div>
+          <button onClick={() => { logout(); navigate('/'); }} className="p-2 rounded-xl hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors" title="Logout">
+            <LogOut size={16} />
+          </button>
         </div>
       </div>
 

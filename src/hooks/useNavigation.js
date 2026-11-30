@@ -1,11 +1,12 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 
-export function useNavigation(path, directions) {
+export function useNavigation(directions) {
   const [stepIndex, setStepIndex] = useState(0);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const timerRef = useRef(null);
+
+  const toggleVoice = useCallback(() => setVoiceEnabled(v => !v), []);
 
   const speak = useCallback((text) => {
     if (!voiceEnabled || !window.speechSynthesis) return;
@@ -15,7 +16,20 @@ export function useNavigation(path, directions) {
     window.speechSynthesis.speak(utt);
   }, [voiceEnabled]);
 
-  const advance = useCallback(() => {
+  // Advance to a specific step (called by GPS segment tracker)
+  const goToStep = useCallback((index) => {
+    if (!directions?.length) return;
+    const clamped = Math.min(index, directions.length - 1);
+    setStepIndex(clamped);
+    speak(directions[clamped]?.text || '');
+    if (clamped >= directions.length - 1) {
+      setFinished(true);
+      setRunning(false);
+    }
+  }, [directions, speak]);
+
+  // Manual next (demo / fallback)
+  const nextStep = useCallback(() => {
     setStepIndex(prev => {
       const next = prev + 1;
       if (next >= (directions?.length || 0)) {
@@ -29,15 +43,6 @@ export function useNavigation(path, directions) {
     });
   }, [directions, speak]);
 
-  useEffect(() => {
-    if (running && !finished) {
-      timerRef.current = setInterval(advance, 3000);
-    } else {
-      clearInterval(timerRef.current);
-    }
-    return () => clearInterval(timerRef.current);
-  }, [running, finished, advance]);
-
   const start = useCallback(() => {
     setStepIndex(0);
     setFinished(false);
@@ -47,10 +52,24 @@ export function useNavigation(path, directions) {
 
   const pause = useCallback(() => setRunning(false), []);
   const resume = useCallback(() => setRunning(true), []);
-  const reset = useCallback(() => { setStepIndex(0); setRunning(false); setFinished(false); }, []);
-  const nextStep = useCallback(() => advance(), [advance]);
+  const reset = useCallback(() => {
+    setStepIndex(0);
+    setRunning(false);
+    setFinished(false);
+  }, []);
 
-  const progress = directions?.length ? Math.round((stepIndex / (directions.length - 1)) * 100) : 0;
+  const markArrived = useCallback(() => {
+    setFinished(true);
+    setRunning(false);
+    speak('You have reached your destination.');
+  }, [speak]);
 
-  return { stepIndex, running, finished, voiceEnabled, setVoiceEnabled, start, pause, resume, reset, nextStep, progress };
+  const progress = directions?.length > 1
+    ? Math.round((stepIndex / (directions.length - 1)) * 100)
+    : 0;
+
+  return {
+    stepIndex, running, finished, voiceEnabled, setVoiceEnabled, toggleVoice,
+    start, pause, resume, reset, nextStep, goToStep, markArrived, progress,
+  };
 }
