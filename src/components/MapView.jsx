@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { MapContainer, ImageOverlay, Marker, Polyline, CircleMarker, Tooltip, useMap, ZoomControl } from 'react-leaflet';
+import { MapContainer, ImageOverlay, Marker, Polyline, CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { nodes } from '../data/graphData.js';
 import { buildings, categoryConfig } from '../data/campusData.js';
 
-// Campus bounding box (illustrative – matches SVG layout)
-const CAMPUS_BOUNDS = L.latLngBounds(
-  [11.0318, 76.9998], // SW
-  [11.0368, 77.0048]  // NE
-);
+// Campus bounding box
+const SW = [11.0318, 76.9998];
+const NE = [11.0368, 77.0048];
+const CAMPUS_BOUNDS = L.latLngBounds(SW, NE);
+const IMAGE_BOUNDS = [SW, NE]; // plain array for ImageOverlay
 const CAMPUS_CENTER = [11.0343, 77.0023];
 
 // Generate inline SVG data URL for the campus map
@@ -90,10 +90,8 @@ const NODE_SVG_POS = {
 
 // Convert SVG [x,y] to lat/lng within campus bounds
 function svgToLatLng(svgX, svgY, W = 800, H = 700) {
-  const sw = CAMPUS_BOUNDS.getSouthWest();
-  const ne = CAMPUS_BOUNDS.getNorthEast();
-  const lat = ne.lat - (svgY / H) * (ne.lat - sw.lat);
-  const lng = sw.lng + (svgX / W) * (ne.lng - sw.lng);
+  const lat = NE[0] - (svgY / H) * (NE[0] - SW[0]);
+  const lng = SW[1] + (svgX / W) * (NE[1] - SW[1]);
   return [lat, lng];
 }
 
@@ -121,7 +119,7 @@ function makePinIcon(color, label = '') {
 function FitCampus() {
   const map = useMap();
   useEffect(() => {
-    map.fitBounds(CAMPUS_BOUNDS, { padding: [10, 10] });
+    map.fitBounds(IMAGE_BOUNDS, { padding: [10, 10] });
     map.setMaxBounds(CAMPUS_BOUNDS.pad(0.3));
     map.setMinZoom(15);
   }, [map]);
@@ -195,12 +193,10 @@ export default function MapView({
       minZoom={15}
       maxZoom={20}
     >
-      {/* Campus SVG as image overlay – no OSM tiles, campus only */}
-      <ImageOverlay url={CAMPUS_SVG_URL} bounds={CAMPUS_BOUNDS} opacity={1} />
+      {/* Campus SVG as image overlay – no OSM tiles */}
+      <ImageOverlay url={CAMPUS_SVG_URL} bounds={IMAGE_BOUNDS} opacity={1} />
 
-      <ZoomControl position="bottomright" />
       <FitCampus />
-
       {routeLatLngs.length >= 2 && <FitRoute positions={routeLatLngs} />}
       {recenterPos && <RecenterOn pos={recenterPos} />}
 

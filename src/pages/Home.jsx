@@ -1,6 +1,6 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Navigation, LocateFixed, AlertCircle, ArrowLeft, List, Play, Pause, SkipForward, X, Volume2, VolumeX, RefreshCw, Clock, Footprints, CheckCircle2 } from 'lucide-react';
+import { Navigation, LocateFixed, AlertCircle, ArrowLeft, List, Play, Pause, SkipForward, X, Volume2, VolumeX, RefreshCw, Clock, Footprints } from 'lucide-react';
 import MapView from '../components/MapView.jsx';
 import DestinationDropdown from '../components/DestinationDropdown.jsx';
 import SearchBar from '../components/SearchBar.jsx';
@@ -12,7 +12,7 @@ import { useNavigation } from '../hooks/useNavigation.js';
 import { useRouteTracking } from '../hooks/useRouteTracking.js';
 import { getAllLocations } from '../data/campusData.js';
 import { nodes } from '../data/graphData.js';
-import { logout } from '../services/authService.js';
+
 
 const POPULAR = ['Main Entrance', 'Central Library', 'Cybersecurity Laboratory', 'Amenity Centre', 'Administrative Block'];
 
@@ -51,10 +51,12 @@ export default function Home() {
 
   // Sync GPS segment to nav step
   const prevSegRef = useRef(-1);
-  if (mode === 'navigate' && !simMode && tracking.currentSegment !== prevSegRef.current) {
-    prevSegRef.current = tracking.currentSegment;
-    nav.goToStep(Math.min(tracking.currentSegment, directions.length - 1));
-  }
+  useEffect(() => {
+    if (mode === 'navigate' && !simMode && tracking.currentSegment !== prevSegRef.current) {
+      prevSegRef.current = tracking.currentSegment;
+      nav.goToStep(Math.min(tracking.currentSegment, directions.length - 1));
+    }
+  }, [mode, simMode, tracking.currentSegment]); // eslint-disable-line
 
   function findNearestNode(lat, lng) {
     let best = null, bestDist = Infinity;
