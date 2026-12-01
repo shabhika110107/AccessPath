@@ -1,126 +1,128 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 import { MapContainer, ImageOverlay, Marker, Polyline, CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { nodes } from '../data/graphData.js';
-import { buildings, categoryConfig } from '../data/campusData.js';
+import { NODE_SVG_POS } from './CampusArchSVG.jsx';
 
-// Campus bounding box
-const SW = [11.0318, 76.9998];
-const NE = [11.0368, 77.0048];
+// Campus bounding box – illustrative, matches SVG layout
+const SW = [11.0310, 76.9992];
+const NE = [11.0375, 77.0055];
 const CAMPUS_BOUNDS = L.latLngBounds(SW, NE);
-const IMAGE_BOUNDS = [SW, NE]; // plain array for ImageOverlay
+const IMAGE_BOUNDS  = [SW, NE];
 const CAMPUS_CENTER = [11.0343, 77.0023];
+const SVG_W = 900, SVG_H = 780;
 
-// Generate inline SVG data URL for the campus map
-function buildSVGDataURL() {
-  const W = 800, H = 700;
+// Build the campus SVG as a data URL (architectural style)
+function buildCampusSVG(activeFloor = 0) {
+  const C = {
+    ground: '#e8ede8', boundary: '#c5d5c5', road: '#d4d0c8', roadLine: '#f5f3ee',
+    grass: '#c8ddb0', grassDark: '#b8cd9e', academic: '#3b6fd4', adminBld: '#5a6a7a',
+    library: '#8b6914', amenity: '#c0392b', medical: '#e74c3c', hostel: '#1a7a6e',
+    sports: '#27ae60', auditorium: '#7d3c98', innovation: '#d35400', parking: '#7f8c8d',
+    entrance: '#27ae60',
+  };
+
   const bldgs = [
-    { label: 'Main Gate',       x: 355, y: 620, w: 90,  h: 40, c: '#16a34a' },
-    { label: 'Parking',         x: 100, y: 560, w: 110, h: 50, c: '#9ca3af' },
-    { label: 'Admin Block',     x: 320, y: 490, w: 160, h: 55, c: '#4b5563' },
-    { label: 'Amenity Centre',  x: 80,  y: 420, w: 130, h: 55, c: '#dc2626' },
-    { label: 'Medical Centre',  x: 590, y: 430, w: 120, h: 50, c: '#dc2626' },
-    { label: 'Central Library', x: 560, y: 340, w: 140, h: 60, c: '#b45309' },
-    { label: 'Block B',         x: 80,  y: 230, w: 150, h: 80, c: '#2563eb' },
-    { label: 'Block A',         x: 570, y: 230, w: 150, h: 80, c: '#2563eb' },
-    { label: 'Block C',         x: 310, y: 180, w: 180, h: 70, c: '#2563eb' },
-    { label: 'Auditorium',      x: 80,  y: 120, w: 140, h: 60, c: '#9333ea' },
-    { label: 'CHE',             x: 580, y: 140, w: 110, h: 50, c: '#0891b2' },
-    { label: 'Ignite Hub',      x: 580, y: 80,  w: 110, h: 50, c: '#ea580c' },
-    { label: 'Sports Complex',  x: 300, y: 60,  w: 200, h: 60, c: '#15803d' },
-    { label: "Boys' Hostel",    x: 30,  y: 560, w: 60,  h: 80, c: '#0f766e' },
-    { label: "Girls' Hostel",   x: 710, y: 560, w: 60,  h: 80, c: '#0f766e' },
+    { x: 340, y: 510, w: 220, h: 70,  c: C.adminBld,  label: 'Admin Block' },
+    { x: 60,  y: 390, w: 150, h: 70,  c: C.amenity,   label: 'Amenity Centre' },
+    { x: 690, y: 395, w: 130, h: 65,  c: C.medical,   label: 'Medical Centre' },
+    { x: 660, y: 300, w: 160, h: 75,  c: C.library,   label: 'Central Library' },
+    { x: 60,  y: 185, w: 180, h: 100, c: C.academic,  label: 'Block B (ECE)' },
+    { x: 660, y: 185, w: 180, h: 100, c: C.academic,  label: 'Block A (CSE)' },
+    { x: 310, y: 175, w: 280, h: 90,  c: C.academic,  label: 'Block C (Civil/MBA)' },
+    { x: 60,  y: 80,  w: 170, h: 80,  c: C.auditorium,label: 'Auditorium' },
+    { x: 660, y: 100, w: 130, h: 60,  c: '#0891b2',   label: 'CHE' },
+    { x: 660, y: 40,  w: 130, h: 55,  c: C.innovation,label: 'Ignite Hub' },
+    { x: 280, y: 40,  w: 260, h: 80,  c: C.sports,    label: 'Sports Complex' },
+    { x: 60,  y: 555, w: 130, h: 80,  c: C.parking,   label: 'Parking' },
   ];
 
-  const pathLines = [
-    'M400,620 L400,490', 'M400,490 L400,360', 'M400,360 L400,250', 'M400,250 L400,130',
-    'M155,490 L645,490', 'M155,360 L645,360', 'M155,250 L645,250', 'M155,130 L645,130',
-    'M155,130 L155,620', 'M645,130 L645,620',
-    'M60,560 L155,560',  'M645,560 L740,560',
+  const roads = [
+    'M450,760 L450,640', 'M450,640 L450,500', 'M450,500 L450,380',
+    'M450,380 L450,260', 'M450,260 L450,140',
+    'M120,500 L780,500', 'M120,380 L780,380', 'M120,260 L780,260', 'M120,140 L780,140',
+    'M120,140 L120,640', 'M780,140 L780,640',
+    'M60,600 L120,600', 'M780,600 L840,600',
   ];
 
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}">`;
-  svg += `<rect width="${W}" height="${H}" fill="#e8f0e8"/>`;
-  svg += `<rect x="20" y="20" width="760" height="660" rx="16" fill="#eef4ee" stroke="#c8d8c8" stroke-width="2"/>`;
-  svg += `<ellipse cx="400" cy="400" rx="180" ry="120" fill="#d4edda" opacity="0.4"/>`;
-  svg += `<rect x="280" y="55" width="240" height="70" rx="8" fill="#bbf7d0" opacity="0.5"/>`;
-
-  pathLines.forEach(d => {
-    svg += `<path d="${d}" stroke="#d1d5db" stroke-width="14" stroke-linecap="round" fill="none"/>`;
-    svg += `<path d="${d}" stroke="#f9fafb" stroke-width="8" stroke-linecap="round" fill="none"/>`;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SVG_W} ${SVG_H}">`;
+  s += `<rect width="${SVG_W}" height="${SVG_H}" fill="${C.ground}"/>`;
+  s += `<rect x="10" y="10" width="${SVG_W-20}" height="${SVG_H-20}" rx="12" fill="${C.ground}" stroke="${C.boundary}" stroke-width="2"/>`;
+  // Grass
+  s += `<ellipse cx="450" cy="420" rx="160" ry="100" fill="${C.grass}" opacity="0.6"/>`;
+  s += `<rect x="300" y="50" width="300" height="80" rx="8" fill="${C.grassDark}" opacity="0.5"/>`;
+  // Roads
+  roads.forEach(d => {
+    s += `<path d="${d}" stroke="${C.road}" stroke-width="18" stroke-linecap="round" fill="none"/>`;
+    s += `<path d="${d}" stroke="${C.roadLine}" stroke-width="10" stroke-linecap="round" fill="none"/>`;
   });
-
+  // Buildings
   bldgs.forEach(b => {
-    svg += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${b.c}" opacity="0.9" stroke="white" stroke-width="2"/>`;
-    svg += `<text x="${b.x + b.w / 2}" y="${b.y + b.h / 2}" text-anchor="middle" dominant-baseline="middle" fill="white" font-size="10" font-weight="600" font-family="system-ui">${b.label}</text>`;
+    s += `<rect x="${b.x+3}" y="${b.y+3}" width="${b.w}" height="${b.h}" rx="5" fill="rgba(0,0,0,0.1)"/>`;
+    s += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="5" fill="${b.c}" stroke="white" stroke-width="1.5"/>`;
+    s += `<rect x="${b.x+2}" y="${b.y+2}" width="${b.w-4}" height="7" rx="3" fill="rgba(255,255,255,0.15)"/>`;
+    // Windows
+    const wc = Math.min(Math.floor(b.w/18)-1, 5);
+    const wr = Math.min(Math.floor(b.h/18)-1, 3);
+    for (let r=0; r<wr; r++) for (let c=0; c<wc; c++) {
+      s += `<rect x="${b.x+8+c*18}" y="${b.y+14+r*16}" width="9" height="10" rx="1" fill="rgba(255,255,255,0.4)"/>`;
+    }
+    const cx = b.x + b.w/2, cy = b.y + b.h/2;
+    s += `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="middle" fill="white" font-size="10" font-weight="700" font-family="system-ui">${b.label}</text>`;
   });
-
-  svg += `<text x="400" y="688" text-anchor="middle" fill="#9ca3af" font-size="9" font-family="system-ui">DEMO CAMPUS MAP – NOT TO SCALE</text>`;
-  svg += `</svg>`;
-
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  // Main gate
+  s += `<rect x="400" y="700" width="100" height="50" rx="4" fill="${C.entrance}" stroke="white" stroke-width="2"/>`;
+  s += `<rect x="395" y="695" width="10" height="60" rx="2" fill="#1a5c2a"/>`;
+  s += `<rect x="495" y="695" width="10" height="60" rx="2" fill="#1a5c2a"/>`;
+  s += `<text x="450" y="728" text-anchor="middle" dominant-baseline="middle" fill="white" font-size="10" font-weight="700" font-family="system-ui">MAIN GATE</text>`;
+  // Hostels
+  s += `<rect x="30" y="560" width="25" height="100" rx="3" fill="${C.hostel}" stroke="white" stroke-width="1.5"/>`;
+  s += `<rect x="845" y="560" width="25" height="100" rx="3" fill="${C.hostel}" stroke="white" stroke-width="1.5"/>`;
+  // Floor plan overlay
+  if (activeFloor > 0) {
+    s += `<rect x="640" y="175" width="220" height="120" rx="6" fill="white" stroke="${C.academic}" stroke-width="2" opacity="0.95"/>`;
+    s += `<text x="750" y="192" text-anchor="middle" fill="${C.academic}" font-size="9" font-weight="700" font-family="system-ui">Block A – Floor ${activeFloor}</text>`;
+    s += `<rect x="650" y="200" width="200" height="12" rx="2" fill="#e0e8f8" stroke="${C.academic}" stroke-width="0.5"/>`;
+    s += `<text x="750" y="207" text-anchor="middle" fill="${C.academic}" font-size="7" font-family="system-ui">Corridor</text>`;
+    const rooms = activeFloor===1
+      ? ['Cyber Lab','AI/ML Lab','Class 103','Class 104']
+      : ['Data Sci','IoT Lab','Seminar','Staff Rm'];
+    const rColors = ['#7c3aed','#7c3aed','#0891b2','#374151'];
+    rooms.forEach((r,i) => {
+      s += `<rect x="${650+i*40}" y="216" width="36" height="70" rx="2" fill="${rColors[i]}" opacity="0.85" stroke="white" stroke-width="1"/>`;
+      s += `<text x="${668+i*40}" y="252" text-anchor="middle" fill="white" font-size="7" font-weight="600" font-family="system-ui">${r}</text>`;
+    });
+    s += `<rect x="810" y="216" width="20" height="70" rx="2" fill="#f59e0b" stroke="white" stroke-width="1"/>`;
+    s += `<rect x="834" y="216" width="20" height="70" rx="2" fill="#6366f1" stroke="white" stroke-width="1"/>`;
+  }
+  s += `<text x="${SVG_W/2}" y="${SVG_H-8}" text-anchor="middle" fill="#9ca3af" font-size="8" font-family="system-ui">DEMO CAMPUS MAP – NOT TO SCALE</text>`;
+  s += `</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}`;
 }
 
-const CAMPUS_SVG_URL = buildSVGDataURL();
-
-// Node SVG positions mapped to lat/lng
-const NODE_SVG_POS = {
-  'main-entrance': [400, 640], 'parking': [155, 585], 'main-path-1': [400, 560],
-  'main-path-2': [400, 490], 'admin': [400, 490], 'amenity': [145, 447],
-  'medical': [650, 455], 'library': [630, 370], 'cross-path-1': [400, 360],
-  'block-a-entry': [645, 270], 'block-b-entry': [155, 270], 'block-c-entry': [400, 215],
-  'che': [635, 165], 'ignite': [635, 105], 'auditorium': [150, 150],
-  'sports': [400, 90], 'hostel-boys': [60, 600], 'hostel-girls': [740, 600],
-  'a-g-lobby': [645, 280], 'a-g-corridor': [645, 295], 'a-g-101': [660, 295],
-  'a-g-102': [630, 295], 'a-g-103': [645, 310], 'a-stairs-g': [655, 285], 'a-elevator-g': [635, 285],
-  'a-1-lobby': [645, 280], 'a-1-corridor': [645, 295], 'a-1-101': [660, 295],
-  'a-1-102': [630, 295], 'a-1-103': [660, 310], 'a-1-104': [630, 310],
-  'a-stairs-1': [655, 285], 'a-elevator-1': [635, 285],
-  'a-2-lobby': [645, 280], 'a-2-corridor': [645, 295], 'a-2-201': [660, 295],
-  'a-2-202': [630, 295], 'a-2-203': [645, 310], 'a-stairs-2': [655, 285], 'a-elevator-2': [635, 285],
-  'b-g-lobby': [155, 280], 'b-g-corridor': [155, 295], 'b-g-101': [170, 295],
-  'b-g-102': [140, 295], 'b-stairs-g': [165, 285],
-  'b-1-lobby': [155, 280], 'b-1-corridor': [155, 295], 'b-1-101': [170, 295],
-  'b-1-102': [140, 295], 'b-stairs-1': [165, 285],
-  'lib-g-lobby': [630, 370], 'lib-g-reading': [630, 385], 'lib-stairs-g': [640, 375],
-  'lib-1-lobby': [630, 370], 'lib-1-digital': [630, 385], 'lib-stairs-1': [640, 375],
-  'adm-g-lobby': [400, 500], 'adm-g-principal': [415, 500], 'adm-g-registrar': [385, 500],
-};
-
-// Convert SVG [x,y] to lat/lng within campus bounds
-function svgToLatLng(svgX, svgY, W = 800, H = 700) {
-  const lat = NE[0] - (svgY / H) * (NE[0] - SW[0]);
-  const lng = SW[1] + (svgX / W) * (NE[1] - SW[1]);
+function svgToLatLng(svgX, svgY) {
+  const lat = NE[0] - (svgY / SVG_H) * (NE[0] - SW[0]);
+  const lng = SW[1] + (svgX / SVG_W) * (NE[1] - SW[1]);
   return [lat, lng];
-}
-
-function makeIcon(color, pulse = false) {
-  return L.divIcon({
-    className: '',
-    html: `<div style="width:20px;height:20px;background:${color};border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.35);${pulse ? 'animation:pulse 1.5s infinite' : ''}"></div>`,
-    iconSize: [20, 20],
-    iconAnchor: [10, 10],
-  });
 }
 
 function makePinIcon(color, label = '') {
   return L.divIcon({
     className: '',
-    html: `<div style="display:flex;flex-direction:column;align-items:center">
-      <div style="width:28px;height:28px;background:${color};border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>
-      ${label ? `<div style="margin-top:2px;background:${color};color:white;border-radius:4px;padding:1px 5px;font-size:9px;font-weight:700;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.2)">${label}</div>` : ''}
+    html: `<div style="display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3))">
+      <div style="width:30px;height:30px;background:${color};border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg)"></div>
+      ${label ? `<div style="margin-top:2px;background:${color};color:white;border-radius:4px;padding:2px 6px;font-size:9px;font-weight:700;white-space:nowrap">${label}</div>` : ''}
     </div>`,
-    iconSize: [28, label ? 46 : 34],
-    iconAnchor: [14, label ? 46 : 34],
+    iconSize: [30, label ? 50 : 36],
+    iconAnchor: [15, label ? 50 : 36],
   });
 }
 
 function FitCampus() {
   const map = useMap();
   useEffect(() => {
-    map.fitBounds(IMAGE_BOUNDS, { padding: [10, 10] });
-    map.setMaxBounds(CAMPUS_BOUNDS.pad(0.3));
+    map.fitBounds(IMAGE_BOUNDS, { padding: [8, 8] });
+    map.setMaxBounds(CAMPUS_BOUNDS.pad(0.25));
     map.setMinZoom(15);
   }, [map]);
   return null;
@@ -130,7 +132,7 @@ function FitRoute({ positions }) {
   const map = useMap();
   useEffect(() => {
     if (positions?.length >= 2) {
-      map.fitBounds(L.latLngBounds(positions), { padding: [60, 60] });
+      map.fitBounds(L.latLngBounds(positions), { padding: [70, 70] });
     }
   }, [positions, map]);
   return null;
@@ -139,116 +141,51 @@ function FitRoute({ positions }) {
 function RecenterOn({ pos }) {
   const map = useMap();
   useEffect(() => {
-    if (pos) map.panTo(pos, { animate: true, duration: 0.5 });
+    if (pos) map.panTo(pos, { animate: true, duration: 0.6 });
   }, [pos, map]);
   return null;
 }
 
-export default function MapView({
-  routePath,
-  origin,
-  destination,
-  currentNodeId,
-  userPos,
-  recenterTrigger,
-}) {
-  // Convert route path to lat/lng via SVG positions
+export default function MapView({ routePath, origin, destination, currentNodeId, userPos, recenterTrigger, activeFloor = 0 }) {
+  const svgUrl = useMemo(() => buildCampusSVG(activeFloor), [activeFloor]);
+
   const routeLatLngs = useMemo(() => {
     if (!routePath?.length) return [];
-    return routePath
-      .map(p => NODE_SVG_POS[p.nodeId])
-      .filter(Boolean)
-      .map(([x, y]) => svgToLatLng(x, y));
+    return routePath.map(p => NODE_SVG_POS[p.nodeId]).filter(Boolean).map(([x, y]) => svgToLatLng(x, y));
   }, [routePath]);
 
-  const originLatLng = useMemo(() => {
-    if (!origin) return null;
-    const id = origin.nodeId || origin.id || origin.buildingId;
-    const pos = NODE_SVG_POS[id];
-    return pos ? svgToLatLng(pos[0], pos[1]) : null;
-  }, [origin]);
-
-  const destLatLng = useMemo(() => {
-    if (!destination) return null;
-    const id = destination.nodeId || destination.id || destination.buildingId;
-    const pos = NODE_SVG_POS[id];
-    return pos ? svgToLatLng(pos[0], pos[1]) : null;
-  }, [destination]);
-
-  const currentLatLng = useMemo(() => {
-    if (!currentNodeId) return null;
-    const pos = NODE_SVG_POS[currentNodeId];
-    return pos ? svgToLatLng(pos[0], pos[1]) : null;
-  }, [currentNodeId]);
-
-  const recenterPos = recenterTrigger && (userPos || currentLatLng);
+  const originLL  = useMemo(() => { const id = origin?.nodeId||origin?.id||origin?.buildingId; const p=NODE_SVG_POS[id]; return p?svgToLatLng(p[0],p[1]):null; }, [origin]);
+  const destLL    = useMemo(() => { const id = destination?.nodeId||destination?.id||destination?.buildingId; const p=NODE_SVG_POS[id]; return p?svgToLatLng(p[0],p[1]):null; }, [destination]);
+  const curLL     = useMemo(() => { const p=NODE_SVG_POS[currentNodeId]; return p?svgToLatLng(p[0],p[1]):null; }, [currentNodeId]);
+  const recenterPos = recenterTrigger ? (userPos ? [userPos.lat, userPos.lng] : curLL) : null;
 
   return (
-    <MapContainer
-      center={CAMPUS_CENTER}
-      zoom={17}
-      style={{ width: '100%', height: '100%' }}
-      zoomControl={false}
-      maxBounds={CAMPUS_BOUNDS.pad(0.3)}
-      minZoom={15}
-      maxZoom={20}
-    >
-      {/* Campus SVG as image overlay – no OSM tiles */}
-      <ImageOverlay url={CAMPUS_SVG_URL} bounds={IMAGE_BOUNDS} opacity={1} />
-
+    <MapContainer center={CAMPUS_CENTER} zoom={17} style={{ width:'100%', height:'100%' }} zoomControl={false} maxBounds={CAMPUS_BOUNDS.pad(0.25)} minZoom={15} maxZoom={20}>
+      <ImageOverlay url={svgUrl} bounds={IMAGE_BOUNDS} opacity={1} />
       <FitCampus />
       {routeLatLngs.length >= 2 && <FitRoute positions={routeLatLngs} />}
       {recenterPos && <RecenterOn pos={recenterPos} />}
 
-      {/* Route line */}
+      {/* Route */}
       {routeLatLngs.length >= 2 && (
         <>
-          <Polyline positions={routeLatLngs} pathOptions={{ color: '#1d4ed8', weight: 7, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }} />
-          <Polyline positions={routeLatLngs} pathOptions={{ color: '#93c5fd', weight: 3, opacity: 0.8, lineCap: 'round', dashArray: '10 8' }} />
+          <Polyline positions={routeLatLngs} pathOptions={{ color:'#1d4ed8', weight:7, opacity:0.9, lineCap:'round', lineJoin:'round' }} />
+          <Polyline positions={routeLatLngs} pathOptions={{ color:'#93c5fd', weight:3, opacity:0.8, lineCap:'round', dashArray:'12 8' }} />
         </>
       )}
 
-      {/* Origin */}
-      {originLatLng && (
-        <Marker position={originLatLng} icon={makePinIcon('#16a34a', 'Start')}>
-          <Tooltip direction="top" offset={[0, -48]} permanent={false}>
-            <span className="text-xs font-semibold">{origin?.name}</span>
-          </Tooltip>
-        </Marker>
-      )}
+      {originLL && <Marker position={originLL} icon={makePinIcon('#16a34a','Start')}><Tooltip direction="top" offset={[0,-52]}><span style={{fontSize:11,fontWeight:600}}>{origin?.name}</span></Tooltip></Marker>}
+      {destLL   && <Marker position={destLL}   icon={makePinIcon('#dc2626','End')}><Tooltip direction="top" offset={[0,-52]}><span style={{fontSize:11,fontWeight:600}}>{destination?.name}</span></Tooltip></Marker>}
 
-      {/* Destination */}
-      {destLatLng && (
-        <Marker position={destLatLng} icon={makePinIcon('#dc2626', 'End')}>
-          <Tooltip direction="top" offset={[0, -48]} permanent={false}>
-            <span className="text-xs font-semibold">{destination?.name}</span>
-          </Tooltip>
-        </Marker>
-      )}
-
-      {/* Current nav position */}
-      {currentLatLng && (
-        <CircleMarker
-          center={currentLatLng}
-          radius={12}
-          pathOptions={{ color: '#1d4ed8', fillColor: '#3b82f6', fillOpacity: 1, weight: 3 }}
-        >
-          <Tooltip permanent direction="top" offset={[0, -16]}>
-            <span className="text-xs font-semibold">You</span>
-          </Tooltip>
+      {curLL && (
+        <CircleMarker center={curLL} radius={13} pathOptions={{ color:'#1d4ed8', fillColor:'#3b82f6', fillOpacity:1, weight:3 }}>
+          <Tooltip permanent direction="top" offset={[0,-17]}><span style={{fontSize:10,fontWeight:700}}>You</span></Tooltip>
         </CircleMarker>
       )}
 
-      {/* Real GPS position */}
       {userPos && (
-        <CircleMarker
-          center={[userPos.lat, userPos.lng]}
-          radius={9}
-          pathOptions={{ color: '#16a34a', fillColor: '#4ade80', fillOpacity: 1, weight: 3 }}
-        >
-          <Tooltip permanent direction="top" offset={[0, -13]}>
-            <span className="text-xs">GPS</span>
-          </Tooltip>
+        <CircleMarker center={[userPos.lat, userPos.lng]} radius={9} pathOptions={{ color:'#16a34a', fillColor:'#4ade80', fillOpacity:1, weight:3 }}>
+          <Tooltip permanent direction="top" offset={[0,-13]}><span style={{fontSize:9}}>GPS</span></Tooltip>
         </CircleMarker>
       )}
     </MapContainer>
