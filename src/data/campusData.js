@@ -1,25 +1,28 @@
-// DEMO CAMPUS DATA – NOT TO SCALE
-// Sri Eshwar College of Engineering, Coimbatore
-// All positions, room numbers and routes are illustrative sample data only.
+// Sri Eshwar College of Engineering, Coimbatore – Kondampatti Post, Kinathukadavu 641202
+// CAMPUS_CENTER: verified reference from OpenStreetMap way/636915223
+// Building coordinates are PROVISIONAL offsets from the verified centre.
+// They require on-site GPS verification before production use.
 
-export const CAMPUS_CENTER = [11.0340, 77.0020]; // approximate lat/lng
+export const CAMPUS_CENTER = [10.82696, 77.06015]; // verified OSM reference
 
 export const buildings = [
-  { id: 'main-entrance', name: 'Main Entrance', shortName: 'Gate', category: 'entrance', description: 'Main security gate and visitor reception', floor: 0, lat: 11.0340, lng: 77.0020 },
-  { id: 'block-a', name: 'Academic Block A', shortName: 'Block A', category: 'academic', description: 'Houses CSE, IT and Cybersecurity departments', floors: 4, lat: 11.0348, lng: 77.0025 },
-  { id: 'block-b', name: 'Academic Block B', shortName: 'Block B', category: 'academic', description: 'Houses ECE, EEE and Mechanical departments', floors: 4, lat: 11.0348, lng: 77.0010 },
-  { id: 'block-c', name: 'Academic Block C', shortName: 'Block C', category: 'academic', description: 'Houses Civil, Chemical and MBA departments', floors: 3, lat: 11.0355, lng: 77.0018 },
-  { id: 'library', name: 'Central Library', shortName: 'Library', category: 'library', description: 'Central library with digital resources and reading halls', floors: 2, lat: 11.0343, lng: 77.0030 },
-  { id: 'amenity', name: 'Amenity Centre', shortName: 'Amenity', category: 'amenity', description: 'Food court, canteen and student recreation area', floors: 1, lat: 11.0335, lng: 77.0015 },
-  { id: 'medical', name: 'Medical Centre', shortName: 'Medical', category: 'medical', description: 'Campus health centre with first aid and doctor consultation', floors: 1, lat: 11.0337, lng: 77.0028 },
-  { id: 'hostel-boys', name: "Boys' Hostel", shortName: 'Boys Hostel', category: 'hostel', description: "Boys' residential hostel", floors: 4, lat: 11.0328, lng: 77.0005 },
-  { id: 'hostel-girls', name: "Girls' Hostel", shortName: 'Girls Hostel', category: 'hostel', description: "Girls' residential hostel", floors: 4, lat: 11.0328, lng: 77.0035 },
-  { id: 'sports', name: 'Sports Complex', shortName: 'Sports', category: 'sports', description: 'Indoor and outdoor sports facilities', floors: 1, lat: 11.0360, lng: 77.0030 },
-  { id: 'auditorium', name: 'Auditorium', shortName: 'Auditorium', category: 'auditorium', description: 'Main auditorium for events and convocations', floors: 1, lat: 11.0352, lng: 77.0005 },
-  { id: 'che', name: 'Centre for Higher Education', shortName: 'CHE', category: 'academic', description: 'Competitive exam coaching and higher studies guidance', floors: 2, lat: 11.0345, lng: 77.0035 },
-  { id: 'ignite', name: 'Ignite Startup Accelerator', shortName: 'Ignite', category: 'innovation', description: 'Student startup incubation and innovation hub', floors: 2, lat: 11.0350, lng: 77.0030 },
-  { id: 'parking', name: 'Parking Area', shortName: 'Parking', category: 'parking', description: 'Two-wheeler and four-wheeler parking', floors: 0, lat: 11.0333, lng: 77.0022 },
-  { id: 'admin', name: 'Administrative Block', shortName: 'Admin', category: 'admin', description: 'Principal office, registrar and administrative offices', floors: 2, lat: 11.0342, lng: 77.0018 },
+  // Coordinates: verified centre 10.82696, 77.06015
+  // Building offsets are provisional – replace with surveyed values.
+  { id: 'main-entrance', name: 'Main Entrance', shortName: 'Gate', category: 'entrance', description: 'Main security gate and visitor reception', floor: 0, lat: 10.82620, lng: 77.06015 },
+  { id: 'block-a', name: 'Academic Block A', shortName: 'Block A', category: 'academic', description: 'Houses CSE, IT and Cybersecurity departments', floors: 4, lat: 10.82750, lng: 77.06050 },
+  { id: 'block-b', name: 'Academic Block B', shortName: 'Block B', category: 'academic', description: 'Houses ECE, EEE and Mechanical departments', floors: 4, lat: 10.82750, lng: 77.05980 },
+  { id: 'block-c', name: 'Academic Block C', shortName: 'Block C', category: 'academic', description: 'Houses Civil, Chemical and MBA departments', floors: 3, lat: 10.82820, lng: 77.06015 },
+  { id: 'library', name: 'Central Library', shortName: 'Library', category: 'library', description: 'Central library with digital resources and reading halls', floors: 2, lat: 10.82760, lng: 77.06080 },
+  { id: 'amenity', name: 'Amenity Centre', shortName: 'Amenity', category: 'amenity', description: 'Food court, canteen and student recreation area', floors: 1, lat: 10.82680, lng: 77.05970 },
+  { id: 'medical', name: 'Medical Centre', shortName: 'Medical', category: 'medical', description: 'Campus health centre with first aid and doctor consultation', floors: 1, lat: 10.82700, lng: 77.06090 },
+  { id: 'hostel-boys', name: "Boys' Hostel", shortName: 'Boys Hostel', category: 'hostel', description: "Boys' residential hostel", floors: 4, lat: 10.82580, lng: 77.05960 },
+  { id: 'hostel-girls', name: "Girls' Hostel", shortName: 'Girls Hostel', category: 'hostel', description: "Girls' residential hostel", floors: 4, lat: 10.82580, lng: 77.06080 },
+  { id: 'sports', name: 'Sports Complex', shortName: 'Sports', category: 'sports', description: 'Indoor and outdoor sports facilities', floors: 1, lat: 10.82860, lng: 77.06060 },
+  { id: 'auditorium', name: 'Auditorium', shortName: 'Auditorium', category: 'auditorium', description: 'Main auditorium for events and convocations', floors: 1, lat: 10.82830, lng: 77.05960 },
+  { id: 'che', name: 'Centre for Higher Education', shortName: 'CHE', category: 'academic', description: 'Competitive exam coaching and higher studies guidance', floors: 2, lat: 10.82780, lng: 77.06110 },
+  { id: 'ignite', name: 'Ignite Startup Accelerator', shortName: 'Ignite', category: 'innovation', description: 'Student startup incubation and innovation hub', floors: 2, lat: 10.82810, lng: 77.06080 },
+  { id: 'parking', name: 'Parking Area', shortName: 'Parking', category: 'parking', description: 'Two-wheeler and four-wheeler parking', floors: 0, lat: 10.82640, lng: 77.06020 },
+  { id: 'admin', name: 'Administrative Block', shortName: 'Admin', category: 'admin', description: 'Principal office, registrar and administrative offices', floors: 2, lat: 10.82720, lng: 77.06010 },
 ];
 
 export const rooms = [

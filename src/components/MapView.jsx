@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Polyline, CircleMarker, Tooltip, useMap, Polygon } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Polyline, Circle, Tooltip, useMap, Polygon } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { nodes } from '../data/graphData.js';
 import { CAMPUS_BOUNDARY_POLYGON } from '../hooks/useCampusBoundary.js';
 
-// Sri Eshwar College of Engineering – approximate centre
-const CAMPUS_CENTER = [11.0343, 77.0023];
+// Verified reference: OSM way/636915223 – Sri Eshwar College of Engineering
+const CAMPUS_CENTER = [10.82696, 77.06015];
 
-// ── Custom icons ──────────────────────────────────────────────────────────────
+// ── Icons ─────────────────────────────────────────────────────────────────────
 function pinIcon(color, label = '') {
   return L.divIcon({
     className: '',
@@ -62,17 +62,37 @@ function RecenterOn({ pos, trigger }) {
   return null;
 }
 
-function SmoothMarker({ position, icon }) {
+// Smoothly moves a Leaflet marker to new coordinates without React re-mounting
+function SmoothMarker({ position, icon, children }) {
   const markerRef = useRef(null);
   useEffect(() => {
     if (markerRef.current && position) {
       markerRef.current.setLatLng(position);
     }
   }, [position]);
-  return <Marker ref={markerRef} position={position} icon={icon} />;
+  return (
+    <Marker ref={markerRef} position={position} icon={icon}>
+      {children}
+    </Marker>
+  );
 }
 
-// ── Node → lat/lng ────────────────────────────────────────────────────────────
+// Auto-follow: pan map whenever GPS position updates during active navigation
+function FollowUser({ pos, active }) {
+  const map = useMap();
+  const prevRef = useRef(null);
+  useEffect(() => {
+    if (!active || !pos) return;
+    const key = `${pos[0].toFixed(5)},${pos[1].toFixed(5)}`;
+    if (key !== prevRef.current) {
+      prevRef.current = key;
+      map.panTo(pos, { animate: true, duration: 0.5 });
+    }
+  }, [pos, active, map]);
+  return null;
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
 function nodeLatLng(nodeId) {
   if (!nodeId) return null;
   const n = nodes[nodeId];
@@ -91,19 +111,18 @@ export default function MapView({
   routePath,
   origin,
   destination,
-  currentNodeId,
-  userPos,
+  currentNodeId,   // demo mode: current waypoint node
+  userPos,         // real GPS: { lat, lng } — THIS is the primary user position
+  gpsAccuracy,     // metres
+  isNavigating,
   recenterTrigger,
 }) {
-  // Route polyline from actual lat/lng
   const routeLatLngs = useMemo(() => {
     if (!routePath?.length) return [];
-    return routePath
-      .map(p => nodeLatLng(p.nodeId))
-      .filter(Boolean);
+    return routePath.map(p => nodeLatLng(p.nodeId)).filter(Boolean);
   }, [routePath]);
 
-  // Completed segment (up to currentNodeId)
+  // Completed segment: up to real GPS position (or demo node)
   const completedLatLngs = useMemo(() => {
     if (!routePath?.length || !currentNodeId) return [];
     const idx = routePath.findIndex(p => p.nodeId === currentNodeId);
@@ -113,10 +132,14 @@ export default function MapView({
 
   const originLL = useMemo(() => locLatLng(origin), [origin]);
   const destLL   = useMemo(() => locLatLng(destination), [destination]);
-  const curLL    = useMemo(() => nodeLatLng(currentNodeId), [currentNodeId]);
+
+  // Real GPS position takes priority; fall back to demo node
+  const gpsLL = userPos ? [userPos.lat, userPos.lng] : null;
+  const demoLL = useMemo(() => nodeLatLng(currentNodeId), [currentNodeId]);
+  const displayUserLL = gpsLL || demoLL;
 
   const recenterPos = recenterTrigger
-    ? (userPos ? [userPos.lat, userPos.lng] : curLL || originLL)
+    ? (displayUserLL || originLL)
     : null;
 
   return (
@@ -126,7 +149,6 @@ export default function MapView({
       style={{ width: '100%', height: '100%' }}
       zoomControl={false}
     >
-      {/* Real OSM tiles */}
       <TileLayer
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -141,13 +163,16 @@ export default function MapView({
         />
       )}
 
-      {/* Fit map to route when route changes */}
+      {/* Fit map to route */}
       {routeLatLngs.length >= 2 && <FitRoute positions={routeLatLngs} />}
 
-      {/* Recenter */}
+      {/* Recenter on demand */}
       {recenterPos && <RecenterOn pos={recenterPos} trigger={recenterTrigger} />}
 
-      {/* Full route – grey background line */}
+      {/* Auto-follow GPS during real navigation */}
+      {gpsLL && <FollowUser pos={gpsLL} active={isNavigating && !!userPos} />}
+
+      {/* Route: background halo */}
       {routeLatLngs.length >= 2 && (
         <Polyline
           positions={routeLatLngs}
@@ -155,7 +180,7 @@ export default function MapView({
         />
       )}
 
-      {/* Full route – blue line */}
+      {/* Route: blue line */}
       {routeLatLngs.length >= 2 && (
         <Polyline
           positions={routeLatLngs}
@@ -163,7 +188,7 @@ export default function MapView({
         />
       )}
 
-      {/* Completed segment – green */}
+      {/* Completed segment: green */}
       {completedLatLngs.length >= 2 && (
         <Polyline
           positions={completedLatLngs}
@@ -189,26 +214,24 @@ export default function MapView({
         </Marker>
       )}
 
-      {/* Moving user marker (demo / GPS navigation) */}
-      {curLL && (
-        <SmoothMarker position={curLL} icon={userIcon()}>
-          <Tooltip permanent direction="top" offset={[0, -18]}>
-            <span style={{ fontSize: 10, fontWeight: 700 }}>You</span>
-          </Tooltip>
-        </SmoothMarker>
+      {/* GPS accuracy circle */}
+      {gpsLL && gpsAccuracy && (
+        <Circle
+          center={gpsLL}
+          radius={gpsAccuracy}
+          pathOptions={{ color: '#2563eb', fillColor: '#3b82f6', fillOpacity: 0.1, weight: 1, opacity: 0.4 }}
+        />
       )}
 
-      {/* Real GPS dot */}
-      {userPos && (
-        <CircleMarker
-          center={[userPos.lat, userPos.lng]}
-          radius={8}
-          pathOptions={{ color: '#16a34a', fillColor: '#4ade80', fillOpacity: 1, weight: 3 }}
-        >
-          <Tooltip permanent direction="top" offset={[0, -12]}>
-            <span style={{ fontSize: 9 }}>GPS</span>
+      {/* User position marker — real GPS or demo node */}
+      {displayUserLL && (
+        <SmoothMarker position={displayUserLL} icon={userIcon()}>
+          <Tooltip permanent direction="top" offset={[0, -18]}>
+            <span style={{ fontSize: 10, fontWeight: 700 }}>
+              {gpsLL ? '📍 You' : '🚶 Demo'}
+            </span>
           </Tooltip>
-        </CircleMarker>
+        </SmoothMarker>
       )}
     </MapContainer>
   );

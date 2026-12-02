@@ -52,7 +52,11 @@ function findNearestNode(lat, lng) {
 }
 
 export default function Home() {
-  const { location: gpsLoc, error: gpsError, loading: gpsLoading, getLocation } = useGeolocation();
+  const {
+    location: gpsLoc, accuracy: gpsAccuracy, error: gpsError, loading: gpsLoading,
+    permissionStatus, lastUpdate, isTracking, getLocation, stopWatch: stopGpsWatch,
+    gpsState, gpsStateLabel, heading, speed,
+  } = useGeolocation();
   const voice = useVoiceNavigation();
 
   const [mode, setMode] = useState('browse');
@@ -67,6 +71,8 @@ export default function Home() {
   const [simMode, setSimMode] = useState(false);
   const [simIndex, setSimIndex] = useState(0);
   const [outsideCampus, setOutsideCampus] = useState(false);
+  const [campusStatus, setCampusStatus] = useState(null); // null | 'inside' | 'outside' | 'uncertain'
+  const [showGpsPanel, setShowGpsPanel] = useState(false);
   const simRef = useRef(null);
   const prevStepRef = useRef(-1);
 
@@ -85,6 +91,9 @@ export default function Home() {
         const nearestLoc = allLocations.find(l => findNodeId(l) === nearest);
         if (nearestLoc) calcRoute(nearestLoc, destination);
       }
+    },
+    onWrongDirection: () => {
+      voice.announce('wrong_dir');
     },
     onArrival: () => {
       voice.announce('arrive', { dest: destination?.name });
@@ -161,22 +170,34 @@ export default function Home() {
     if (destination) calcRoute(loc, destination);
   }
 
-  function handleUseGPS() {
-    getLocation();
-    if (gpsLoc) {
-      const check = checkCampusBoundary(gpsLoc.lat, gpsLoc.lng);
-      if (!check.inside) { setOutsideCampus(true); return; }
-      setOutsideCampus(false);
+  // React to GPS location updates (fixes the async race condition)
+  const gpsLocRef = useRef(null);
+  useEffect(() => {
+    if (!gpsLoc) return;
+    const prev = gpsLocRef.current;
+    if (prev && prev.lat === gpsLoc.lat && prev.lng === gpsLoc.lng) return;
+    gpsLocRef.current = gpsLoc;
+
+    // Pass accuracy so boundary check can apply uncertainty logic
+    const check = checkCampusBoundary(gpsLoc.lat, gpsLoc.lng, gpsAccuracy || 0);
+    setCampusStatus(check.status);
+    setOutsideCampus(check.outside === true);
+
+    // Only auto-set origin if user clicked "Use my location" and we are confidently inside
+    if (mode === 'selectOrigin' && !origin && check.inside) {
       const nearest = findNearestNode(gpsLoc.lat, gpsLoc.lng);
       const nearestLoc = allLocations.find(l => findNodeId(l) === nearest);
       if (nearestLoc) handleOriginSelect(nearestLoc);
-    } else {
-      const fallback = allLocations.find(l => l.id === 'main-entrance');
-      if (fallback) handleOriginSelect(fallback);
     }
+  }, [gpsLoc, gpsAccuracy]); // eslint-disable-line
+
+  function handleUseGPS() {
+    getLocation(); // starts watchPosition; gpsLoc updates via useEffect above
   }
 
   function startNavigation() {
+    // enableVoice() must be called from a user gesture to unlock browser audio
+    voice.enableVoice();
     setSimMode(false);
     setMode('navigate');
     nav.start();
@@ -186,6 +207,7 @@ export default function Home() {
   }
 
   function startDemo() {
+    voice.enableVoice();
     clearInterval(simRef.current);
     setSimMode(true);
     setMode('navigate');
@@ -221,6 +243,7 @@ export default function Home() {
 
   function exitNavigation() {
     clearInterval(simRef.current);
+    stopGpsWatch();
     setSimMode(false);
     setMode('route');
     nav.reset();
@@ -255,12 +278,15 @@ export default function Home() {
   const isNavigating = mode === 'navigate';
   const hasRoute = !!route;
 
-  // currentNodeId drives the moving marker
+  // currentNodeId drives the demo marker; real GPS uses tracking.userPos
   const currentNodeId = isNavigating
     ? (simMode
         ? route?.path?.[simIndex]?.nodeId
         : route?.path?.[tracking.currentSegment]?.nodeId)
     : null;
+
+  // Real GPS position: prefer tracking.userPos (active nav) else gpsLoc (idle)
+  const realUserPos = isNavigating && !simMode ? tracking.userPos : gpsLoc;
 
   const remainingDist = isNavigating
     ? (simMode
@@ -276,6 +302,11 @@ export default function Home() {
     nav, gpsError, gpsLoading, remainingDist, remainingMin, simMode,
     isNavigating, hasRoute, allLocations, floorNav, voice,
     outsideCampus, tracking, showInstructions, currentStep,
+    gpsAccuracy, permissionStatus, lastUpdate, isTracking, realUserPos,
+    gpsState, gpsStateLabel, heading, speed,
+    campusStatus,
+    showGpsPanel, onToggleGpsPanel: () => setShowGpsPanel(s => !s),
+    onDismissCampusStatus: () => setCampusStatus(null),
     onDestSelect: handleDestSelect, onOriginSelect: handleOriginSelect,
     onUseGPS: handleUseGPS, onStartNav: startNavigation, onStartDemo: startDemo,
     onDemoNext: demoNext, onDemoPrev: demoPrev, onDemoRestart: demoRestart,
@@ -298,9 +329,10 @@ export default function Home() {
           origin={origin}
           destination={destination}
           currentNodeId={currentNodeId}
-          userPos={gpsLoc}
+          userPos={realUserPos}
+          gpsAccuracy={gpsAccuracy}
+          isNavigating={isNavigating && !simMode}
           recenterTrigger={recenterTrigger}
-          activeFloor={floorNav.activeFloor}
         />
 
         {/* Desktop map FABs */}
@@ -315,21 +347,37 @@ export default function Home() {
           )}
         </div>
 
+        {/* Wrong-direction banner */}
+        {isNavigating && tracking.isWrongDirection && !simMode && (
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white text-sm font-semibold shadow-xl"
+            style={{ background: 'linear-gradient(135deg,#dc2626,#b91c1c)' }}>
+            ↩ Wrong direction – turn around
+          </div>
+        )}
+
         {/* Off-route banner */}
-        {isNavigating && tracking.isOffRoute && !simMode && (
+        {isNavigating && tracking.isOffRoute && !tracking.isWrongDirection && !simMode && (
           <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white text-sm font-semibold shadow-xl"
             style={{ background: 'linear-gradient(135deg,#f97316,#ea580c)' }}>
             <RefreshCw size={14} className="animate-spin" /> Off route – recalculating…
           </div>
         )}
 
-        {/* Outside campus banner */}
-        {outsideCampus && (
+        {/* Campus status banner */}
+        {campusStatus === 'outside' && (
           <div className="absolute top-16 left-4 right-4 z-30 rounded-2xl p-4 shadow-xl"
             style={{ background: 'linear-gradient(135deg,#fef3c7,#fde68a)', border: '1px solid #f59e0b' }}>
             <p className="font-bold text-amber-900 text-sm mb-1">📍 You are outside Sri Eshwar College</p>
             <p className="text-xs text-amber-800">Please enter the campus to start indoor navigation.</p>
-            <button onClick={() => setOutsideCampus(false)} className="mt-2 text-xs text-amber-700 underline">Dismiss</button>
+            <button onClick={onDismissCampusStatus} className="mt-2 text-xs text-amber-700 underline">Dismiss</button>
+          </div>
+        )}
+        {campusStatus === 'uncertain' && (
+          <div className="absolute top-16 left-4 right-4 z-30 rounded-2xl p-4 shadow-xl"
+            style={{ background: 'linear-gradient(135deg,#eff6ff,#dbeafe)', border: '1px solid #93c5fd' }}>
+            <p className="font-bold text-blue-900 text-sm mb-1">📡 Location accuracy is low</p>
+            <p className="text-xs text-blue-800">GPS accuracy: {gpsAccuracy ? `±${gpsAccuracy} m` : 'unknown'}. Move to an open area for a better signal.</p>
+            <button onClick={onDismissCampusStatus} className="mt-2 text-xs text-blue-700 underline">Dismiss</button>
           </div>
         )}
 
@@ -365,7 +413,10 @@ function DesktopSidebar(props) {
     mode, destination, origin, route, directions, routeError, accessible,
     nav, gpsError, gpsLoading, remainingDist, remainingMin, simMode,
     isNavigating, hasRoute, allLocations, floorNav, voice, outsideCampus,
-    showInstructions, onDestSelect, onOriginSelect, onUseGPS, onStartNav,
+    showInstructions, gpsAccuracy, permissionStatus, lastUpdate, isTracking,
+    realUserPos, showGpsPanel, onToggleGpsPanel, campusStatus, onDismissCampusStatus,
+    gpsState, gpsStateLabel, heading, speed,
+    onDestSelect, onOriginSelect, onUseGPS, onStartNav,
     onStartDemo, onDemoNext, onDemoPrev, onDemoRestart, onExitNav, onClearAll,
     onToggleAccessible, onToggleInstructions,
   } = props;
@@ -477,7 +528,72 @@ function DesktopSidebar(props) {
         )}
 
         {mode === 'browse' && <PopularList allLocations={allLocations} onSelect={onDestSelect} />}
+
+        {/* GPS Status Panel */}
+        <div>
+          <button onClick={onToggleGpsPanel}
+            className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all"
+            style={{ background: showGpsPanel ? '#f0fdf4' : '#f8faff', border: `1px solid ${isTracking ? '#86efac' : '#e0e8ff'}` }}>
+            <div className="flex items-center gap-2">
+              <LocateFixed size={14} style={{ color: isTracking ? '#16a34a' : gpsState === 'denied' ? '#dc2626' : '#6b7280' }} />
+              <span className="text-xs font-semibold" style={{ color: isTracking ? '#15803d' : gpsState === 'denied' ? '#dc2626' : '#6b7280' }}>
+                GPS: {gpsStateLabel}
+              </span>
+              {gpsAccuracy && <span className="text-xs px-1.5 py-0.5 rounded-full" style={{ background: gpsAccuracy < 30 ? '#dcfce7' : '#fef3c7', color: gpsAccuracy < 30 ? '#15803d' : '#92400e' }}>±{gpsAccuracy}m</span>}
+            </div>
+            {showGpsPanel ? <ChevronUp size={14} style={{ color: '#6b7280' }} /> : <ChevronDown size={14} style={{ color: '#6b7280' }} />}
+          </button>
+          {showGpsPanel && (
+            <GpsStatusPanel
+              gpsState={gpsState}
+              gpsStateLabel={gpsStateLabel}
+              accuracy={gpsAccuracy}
+              userPos={realUserPos}
+              lastUpdate={lastUpdate}
+              isTracking={isTracking}
+              heading={heading}
+              speed={speed}
+            />
+          )}
+        </div>
       </div>
+    </div>
+  );
+}
+
+// ── GpsStatusPanel ─────────────────────────────────────────────────────────────────────────────
+function GpsStatusPanel({ permissionStatus, accuracy, userPos, lastUpdate, isTracking }) {
+  const statusColor = isTracking ? '#15803d' : permissionStatus === 'denied' ? '#dc2626' : '#6b7280';
+  const statusLabel = isTracking ? 'Connected' : permissionStatus === 'denied' ? 'Permission Denied' : permissionStatus === 'granted' ? 'Idle' : 'Not Started';
+  const movementLabel = isTracking ? (accuracy && accuracy < 15 ? 'Walking' : 'Stationary') : '—';
+
+  return (
+    <div className="mt-2 rounded-2xl p-3 flex flex-col gap-2" style={{ background: '#f8faff', border: '1px solid #e0e8ff' }}>
+      <Row label="GPS" value={statusLabel} valueColor={statusColor} />
+      <Row label="Accuracy" value={accuracy ? `±${accuracy} metres` : '—'} />
+      <Row label="Tracking" value={isTracking ? 'Active' : 'Inactive'} valueColor={isTracking ? '#15803d' : '#6b7280'} />
+      <Row label="Movement" value={movementLabel} />
+      {userPos && (
+        <>
+          <Row label="Latitude" value={userPos.lat.toFixed(6)} mono />
+          <Row label="Longitude" value={userPos.lng.toFixed(6)} mono />
+        </>
+      )}
+      <Row label="Last Update" value={lastUpdate ? lastUpdate.toLocaleTimeString() : '—'} />
+      {permissionStatus === 'denied' && (
+        <p className="text-xs mt-1" style={{ color: '#dc2626' }}>
+          Location access is blocked. Enable it in your browser’s site settings, then reload.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Row({ label, value, valueColor, mono }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-xs" style={{ color: '#9ca3af' }}>{label}</span>
+      <span className="text-xs font-semibold" style={{ color: valueColor || '#111827', fontFamily: mono ? 'monospace' : undefined }}>{value}</span>
     </div>
   );
 }
@@ -630,7 +746,7 @@ function MobileOverlay(props) {
     mode, destination, origin, route, directions, routeError, accessible,
     nav, gpsError, gpsLoading, remainingDist, remainingMin, simMode,
     isNavigating, hasRoute, allLocations, floorNav, voice, outsideCampus,
-    showInstructions, currentStep,
+    showInstructions, currentStep, gpsAccuracy, isTracking, campusStatus, onDismissCampusStatus,
     onDestSelect, onOriginSelect, onUseGPS, onStartNav, onStartDemo,
     onDemoNext, onDemoPrev, onDemoRestart, onExitNav, onClearAll,
     onToggleAccessible, onToggleInstructions, onRecenter,
@@ -661,20 +777,28 @@ function MobileOverlay(props) {
         }
       </div>
 
-      {/* Outside campus */}
-      {outsideCampus && (
+      {/* Campus status banners – mobile */}
+      {campusStatus === 'outside' && (
         <div className="absolute top-16 left-3 right-3 z-30 rounded-2xl p-3 shadow-xl"
           style={{ background: '#fef3c7', border: '1px solid #f59e0b' }}>
           <p className="font-bold text-amber-900 text-xs mb-0.5">📍 You are outside Sri Eshwar College</p>
           <p className="text-xs text-amber-800">Enter the campus or select a starting point manually.</p>
-          <button onClick={onClearAll} className="mt-1.5 text-xs text-amber-700 underline">Dismiss</button>
+          <button onClick={onDismissCampusStatus} className="mt-1.5 text-xs text-amber-700 underline">Dismiss</button>
+        </div>
+      )}
+      {campusStatus === 'uncertain' && (
+        <div className="absolute top-16 left-3 right-3 z-30 rounded-2xl p-3 shadow-xl"
+          style={{ background: '#eff6ff', border: '1px solid #93c5fd' }}>
+          <p className="font-bold text-blue-900 text-xs mb-0.5">📡 GPS accuracy is low</p>
+          <p className="text-xs text-blue-800">{gpsAccuracy ? `±${gpsAccuracy} m` : 'Unknown accuracy'} – move to an open area.</p>
+          <button onClick={onDismissCampusStatus} className="mt-1.5 text-xs text-blue-700 underline">Dismiss</button>
         </div>
       )}
 
       {/* Floating FABs */}
       <div className="absolute right-3 z-30 flex flex-col gap-2" style={{ bottom: 'calc(44vh + 12px)' }}>
         <MapFab onClick={onRecenter} title="Re-centre">
-          <LocateFixed size={17} className={gpsLoading ? 'text-blue-600 animate-pulse' : 'text-gray-600'} />
+          <LocateFixed size={17} className={gpsLoading ? 'text-blue-600 animate-pulse' : isTracking ? 'text-green-600' : 'text-gray-600'} />
         </MapFab>
         {hasRoute && (
           <MapFab onClick={onToggleInstructions} title="Route instructions" active={showInstructions}>
