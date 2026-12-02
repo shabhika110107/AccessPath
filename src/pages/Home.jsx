@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Navigation, LocateFixed, AlertCircle, ArrowLeft, List, Play, Pause,
-  SkipForward, X, Volume2, VolumeX, RefreshCw, Clock, Footprints,
+import {
+  Navigation, LocateFixed, AlertCircle, ArrowLeft, List, Play, Pause,
+  SkipForward, SkipBack, X, Volume2, VolumeX, RefreshCw, Clock, Footprints,
   ArrowRight, ArrowUp, CornerUpRight, CornerUpLeft, MoveUp, Layers,
-  ChevronUp, ChevronDown, MapPin, CheckCircle2, Circle, QrCode } from 'lucide-react';
+  ChevronUp, ChevronDown, MapPin, CheckCircle2, RotateCcw,
+} from 'lucide-react';
 import MapView from '../components/MapView.jsx';
 import DestinationDropdown from '../components/DestinationDropdown.jsx';
 import SearchBar from '../components/SearchBar.jsx';
@@ -13,24 +15,41 @@ import { useNavigation } from '../hooks/useNavigation.js';
 import { useRouteTracking } from '../hooks/useRouteTracking.js';
 import { useVoiceNavigation } from '../hooks/useVoiceNavigation.js';
 import { useFloorNavigation } from '../hooks/useFloorNavigation.js';
-import { checkCampusBoundary, CAMPUS_ENTRANCE } from '../hooks/useCampusBoundary.js';
+import { checkCampusBoundary } from '../hooks/useCampusBoundary.js';
 import { getAllLocations } from '../data/campusData.js';
 import { nodes } from '../data/graphData.js';
 
-const POPULAR = [
-  'Main Entrance', 'Central Library', 'Cybersecurity Laboratory',
-  'Amenity Centre', 'Administrative Block', 'Auditorium',
-];
-
 const STEP_ICON = {
-  start:    { Icon: MapPin,         color: '#16a34a' },
-  walk:     { Icon: ArrowUp,        color: '#2563eb' },
-  turn:     { Icon: CornerUpRight,  color: '#7c3aed' },
-  stairs:   { Icon: Layers,         color: '#f59e0b' },
-  elevator: { Icon: MoveUp,         color: '#6366f1' },
-  enter:    { Icon: ArrowRight,     color: '#0891b2' },
-  arrive:   { Icon: CheckCircle2,   color: '#16a34a' },
+  start:    { Icon: MapPin,        color: '#16a34a' },
+  walk:     { Icon: ArrowUp,       color: '#2563eb' },
+  turn:     { Icon: CornerUpRight, color: '#7c3aed' },
+  stairs:   { Icon: Layers,        color: '#f59e0b' },
+  elevator: { Icon: MoveUp,        color: '#6366f1' },
+  enter:    { Icon: ArrowRight,    color: '#0891b2' },
+  arrive:   { Icon: CheckCircle2,  color: '#16a34a' },
 };
+
+function getStepEmoji(type) {
+  return { start:'🟢', walk:'🚶', turn:'↩️', stairs:'🪜', elevator:'🛗', enter:'🚪', arrive:'📍' }[type] || '🚶';
+}
+
+function findNodeId(loc) {
+  if (!loc) return null;
+  if (nodes[loc.nodeId]) return loc.nodeId;
+  if (nodes[loc.id]) return loc.id;
+  if (nodes[loc.buildingId]) return loc.buildingId;
+  return null;
+}
+
+function findNearestNode(lat, lng) {
+  let best = null, bestDist = Infinity;
+  Object.values(nodes).forEach(n => {
+    if (!n.lat || !n.lng) return;
+    const d = Math.hypot(n.lat - lat, n.lng - lng);
+    if (d < bestDist) { bestDist = d; best = n.id; }
+  });
+  return best;
+}
 
 export default function Home() {
   const { location: gpsLoc, error: gpsError, loading: gpsLoading, getLocation } = useGeolocation();
@@ -48,8 +67,8 @@ export default function Home() {
   const [simMode, setSimMode] = useState(false);
   const [simIndex, setSimIndex] = useState(0);
   const [outsideCampus, setOutsideCampus] = useState(false);
-  const [qrMode, setQrMode] = useState(false);
   const simRef = useRef(null);
+  const prevStepRef = useRef(-1);
 
   const nav = useNavigation(directions);
   const allLocations = getAllLocations();
@@ -62,7 +81,10 @@ export default function Home() {
     onOffRoute: ({ lat, lng }) => {
       voice.announce('offroute');
       const nearest = findNearestNode(lat, lng);
-      if (nearest && destination) calcRoute({ ...origin, nodeId: nearest }, destination);
+      if (nearest && destination) {
+        const nearestLoc = allLocations.find(l => findNodeId(l) === nearest);
+        if (nearestLoc) calcRoute(nearestLoc, destination);
+      }
     },
     onArrival: () => {
       voice.announce('arrive', { dest: destination?.name });
@@ -70,7 +92,7 @@ export default function Home() {
     },
   });
 
-  // Sync GPS segment → nav step + floor
+  // GPS mode: sync segment → nav step
   const prevSegRef = useRef(-1);
   useEffect(() => {
     if (mode === 'navigate' && !simMode && tracking.currentSegment !== prevSegRef.current) {
@@ -79,33 +101,34 @@ export default function Home() {
       nav.goToStep(step);
       const nodeId = route?.path?.[tracking.currentSegment]?.nodeId;
       if (nodeId) floorNav.updateFromNode(nodeId);
-      // Voice: announce next step
-      if (directions[step]) {
-        const d = directions[step];
-        if (d.type === 'turn') voice.announce(d.text.includes('right') ? 'turn_right' : 'turn_left', { dist: d.distance });
-        else if (d.type === 'stairs') voice.announce('stairs_up', { floor: d.floor });
-        else if (d.type === 'elevator') voice.announce('elevator', { floor: d.floor });
-        else if (d.type === 'arrive') voice.announce('arrive', { dest: destination?.name });
-      }
+      announceStep(directions[step]);
     }
   }, [mode, simMode, tracking.currentSegment]); // eslint-disable-line
 
-  function findNearestNode(lat, lng) {
-    let best = null, bestDist = Infinity;
-    Object.values(nodes).forEach(n => {
-      if (!n.lat || !n.lng) return;
-      const d = Math.hypot(n.lat - lat, n.lng - lng);
-      if (d < bestDist) { bestDist = d; best = n.id; }
-    });
-    return best;
-  }
+  // Demo mode: when simIndex changes, update nav step + floor + voice
+  useEffect(() => {
+    if (!simMode || mode !== 'navigate') return;
+    if (simIndex === prevStepRef.current) return;
+    prevStepRef.current = simIndex;
+    const step = Math.min(simIndex, directions.length - 1);
+    nav.goToStep(step);
+    const nodeId = route?.path?.[simIndex]?.nodeId;
+    if (nodeId) floorNav.updateFromNode(nodeId);
+    announceStep(directions[step]);
+    // Arrival only at final waypoint
+    if (simIndex >= (route?.path?.length ?? 0) - 1) {
+      nav.markArrived();
+      voice.announce('arrive', { dest: destination?.name });
+    }
+  }, [simIndex, simMode, mode]); // eslint-disable-line
 
-  function findNodeId(loc) {
-    if (!loc) return null;
-    if (nodes[loc.nodeId]) return loc.nodeId;
-    if (nodes[loc.id]) return loc.id;
-    if (nodes[loc.buildingId]) return loc.buildingId;
-    return null;
+  function announceStep(step) {
+    if (!step) return;
+    if (step.type === 'turn') voice.announce(step.text.toLowerCase().includes('right') ? 'turn_right' : 'turn_left', { dist: step.distance });
+    else if (step.type === 'stairs') voice.announce('stairs_up', { floor: step.floor });
+    else if (step.type === 'elevator') voice.announce('elevator', { floor: step.floor });
+    else if (step.type === 'walk') voice.announce('straight', { dist: step.distance });
+    else if (step.type === 'arrive') voice.announce('arrive', { dest: destination?.name });
   }
 
   function calcRoute(orig, dest, acc) {
@@ -122,7 +145,8 @@ export default function Home() {
     setMode('route');
     nav.reset();
     tracking.reset();
-    voice.announce('recalc');
+    setSimIndex(0);
+    prevStepRef.current = -1;
   }
 
   function handleDestSelect(loc) {
@@ -141,49 +165,58 @@ export default function Home() {
     getLocation();
     if (gpsLoc) {
       const check = checkCampusBoundary(gpsLoc.lat, gpsLoc.lng);
-      if (!check.inside) {
-        setOutsideCampus(true);
-        return;
-      }
+      if (!check.inside) { setOutsideCampus(true); return; }
       setOutsideCampus(false);
       const nearest = findNearestNode(gpsLoc.lat, gpsLoc.lng);
       const nearestLoc = allLocations.find(l => findNodeId(l) === nearest);
       if (nearestLoc) handleOriginSelect(nearestLoc);
     } else {
-      // GPS not yet available – fallback to main entrance
       const fallback = allLocations.find(l => l.id === 'main-entrance');
       if (fallback) handleOriginSelect(fallback);
     }
   }
 
   function startNavigation() {
+    setSimMode(false);
     setMode('navigate');
     nav.start();
     setSimIndex(0);
+    prevStepRef.current = -1;
     voice.announce('start', { dest: destination?.name });
   }
 
-  function startSimulation() {
+  function startDemo() {
+    clearInterval(simRef.current);
     setSimMode(true);
     setMode('navigate');
-    nav.start();
     setSimIndex(0);
+    prevStepRef.current = -1;
+    nav.start();
     voice.announce('start', { dest: destination?.name });
-    let idx = 0;
-    simRef.current = setInterval(() => {
-      idx++;
-      if (idx >= (route?.path?.length || 0)) {
-        clearInterval(simRef.current);
-        nav.markArrived();
-        voice.announce('arrive', { dest: destination?.name });
-        return;
-      }
-      setSimIndex(idx);
-      const step = Math.min(idx, directions.length - 1);
-      nav.goToStep(step);
-      const nodeId = route?.path?.[idx]?.nodeId;
-      if (nodeId) floorNav.updateFromNode(nodeId);
-    }, 2500);
+  }
+
+  // Demo: manual next step
+  function demoNext() {
+    if (!route?.path) return;
+    setSimIndex(prev => {
+      const next = Math.min(prev + 1, route.path.length - 1);
+      return next;
+    });
+  }
+
+  // Demo: manual prev step
+  function demoPrev() {
+    setSimIndex(prev => Math.max(0, prev - 1));
+    nav.prevStep();
+  }
+
+  // Demo: restart
+  function demoRestart() {
+    clearInterval(simRef.current);
+    setSimIndex(0);
+    prevStepRef.current = -1;
+    nav.restart();
+    voice.announce('start', { dest: destination?.name });
   }
 
   function exitNavigation() {
@@ -193,6 +226,7 @@ export default function Home() {
     nav.reset();
     tracking.reset();
     setSimIndex(0);
+    prevStepRef.current = -1;
   }
 
   function clearAll() {
@@ -208,6 +242,7 @@ export default function Home() {
     nav.reset();
     tracking.reset();
     setSimIndex(0);
+    prevStepRef.current = -1;
     setShowInstructions(false);
   }
 
@@ -220,8 +255,11 @@ export default function Home() {
   const isNavigating = mode === 'navigate';
   const hasRoute = !!route;
 
+  // currentNodeId drives the moving marker
   const currentNodeId = isNavigating
-    ? (simMode ? route?.path?.[simIndex]?.nodeId : route?.path?.[tracking.currentSegment]?.nodeId)
+    ? (simMode
+        ? route?.path?.[simIndex]?.nodeId
+        : route?.path?.[tracking.currentSegment]?.nodeId)
     : null;
 
   const remainingDist = isNavigating
@@ -231,31 +269,29 @@ export default function Home() {
     : route?.totalDistance;
 
   const remainingMin = remainingDist != null ? Math.max(1, Math.ceil(remainingDist / 80)) : null;
-
   const currentStep = directions[nav.stepIndex];
+
+  const sharedProps = {
+    mode, destination, origin, route, directions, routeError, accessible,
+    nav, gpsError, gpsLoading, remainingDist, remainingMin, simMode,
+    isNavigating, hasRoute, allLocations, floorNav, voice,
+    outsideCampus, tracking, showInstructions, currentStep,
+    onDestSelect: handleDestSelect, onOriginSelect: handleOriginSelect,
+    onUseGPS: handleUseGPS, onStartNav: startNavigation, onStartDemo: startDemo,
+    onDemoNext: demoNext, onDemoPrev: demoPrev, onDemoRestart: demoRestart,
+    onExitNav: exitNavigation, onClearAll: clearAll, onToggleAccessible: toggleAccessible,
+    onToggleInstructions: () => setShowInstructions(s => !s),
+  };
 
   return (
     <div className="h-screen w-screen overflow-hidden flex" style={{ fontFamily: "'Inter', system-ui, sans-serif" }}>
-      {/* ── Desktop sidebar ── */}
+      {/* Desktop sidebar */}
       <aside className="hidden md:flex flex-col w-80 lg:w-96 shrink-0 overflow-hidden"
-        style={{ background: 'linear-gradient(180deg, #f8faff 0%, #ffffff 100%)', borderRight: '1px solid #e8edf5', boxShadow: '2px 0 12px rgba(37,99,235,0.06)' }}>
-        <DesktopSidebar
-          mode={mode} destination={destination} origin={origin} route={route}
-          directions={directions} routeError={routeError} accessible={accessible}
-          nav={nav} gpsError={gpsError} gpsLoading={gpsLoading}
-          remainingDist={remainingDist} remainingMin={remainingMin}
-          simMode={simMode} isNavigating={isNavigating} hasRoute={hasRoute}
-          allLocations={allLocations} floorNav={floorNav} voice={voice}
-          outsideCampus={outsideCampus} tracking={tracking}
-          onDestSelect={handleDestSelect} onOriginSelect={handleOriginSelect}
-          onUseGPS={handleUseGPS} onStartNav={startNavigation} onStartSim={startSimulation}
-          onExitNav={exitNavigation} onClearAll={clearAll} onToggleAccessible={toggleAccessible}
-          onToggleInstructions={() => setShowInstructions(s => !s)}
-          showInstructions={showInstructions}
-        />
+        style={{ background: 'linear-gradient(180deg,#f8faff 0%,#ffffff 100%)', borderRight: '1px solid #e8edf5', boxShadow: '2px 0 12px rgba(37,99,235,0.06)' }}>
+        <DesktopSidebar {...sharedProps} />
       </aside>
 
-      {/* ── Map ── */}
+      {/* Map */}
       <div className="flex-1 relative">
         <MapView
           routePath={route?.path}
@@ -267,7 +303,7 @@ export default function Home() {
           activeFloor={floorNav.activeFloor}
         />
 
-        {/* Desktop map controls */}
+        {/* Desktop map FABs */}
         <div className="hidden md:flex absolute bottom-6 right-4 z-20 flex-col gap-2">
           <MapFab onClick={() => setRecenterTrigger(t => t + 1)} title="Re-centre">
             <LocateFixed size={18} className={gpsLoading ? 'text-blue-600 animate-pulse' : 'text-gray-600'} />
@@ -279,18 +315,10 @@ export default function Home() {
           )}
         </div>
 
-        {/* Desktop instructions overlay */}
-        {showInstructions && hasRoute && (
-          <div className="hidden md:flex absolute top-4 right-16 z-30 w-80 rounded-2xl overflow-hidden flex-col"
-            style={{ maxHeight: 'calc(100vh - 2rem)', background: 'white', boxShadow: '0 8px 32px rgba(37,99,235,0.15)', border: '1px solid #e0e8ff' }}>
-            <DirectionsPanel directions={directions} stepIndex={nav.stepIndex} isNavigating={isNavigating} onClose={() => setShowInstructions(false)} />
-          </div>
-        )}
-
         {/* Off-route banner */}
         {isNavigating && tracking.isOffRoute && !simMode && (
           <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white text-sm font-semibold shadow-xl"
-            style={{ background: 'linear-gradient(135deg, #f97316, #ea580c)' }}>
+            style={{ background: 'linear-gradient(135deg,#f97316,#ea580c)' }}>
             <RefreshCw size={14} className="animate-spin" /> Off route – recalculating…
           </div>
         )}
@@ -298,36 +326,24 @@ export default function Home() {
         {/* Outside campus banner */}
         {outsideCampus && (
           <div className="absolute top-16 left-4 right-4 z-30 rounded-2xl p-4 shadow-xl"
-            style={{ background: 'linear-gradient(135deg, #fef3c7, #fde68a)', border: '1px solid #f59e0b' }}>
+            style={{ background: 'linear-gradient(135deg,#fef3c7,#fde68a)', border: '1px solid #f59e0b' }}>
             <p className="font-bold text-amber-900 text-sm mb-1">📍 You are outside Sri Eshwar College</p>
-            <p className="text-xs text-amber-800">Please enter the campus to start indoor navigation. Select a starting point manually or try again when inside.</p>
+            <p className="text-xs text-amber-800">Please enter the campus to start indoor navigation.</p>
             <button onClick={() => setOutsideCampus(false)} className="mt-2 text-xs text-amber-700 underline">Dismiss</button>
           </div>
         )}
 
         {/* Mobile overlay */}
         <MobileOverlay
-          mode={mode} destination={destination} origin={origin} route={route}
-          directions={directions} routeError={routeError} accessible={accessible}
-          nav={nav} gpsError={gpsError} gpsLoading={gpsLoading}
-          remainingDist={remainingDist} remainingMin={remainingMin}
-          simMode={simMode} isNavigating={isNavigating} hasRoute={hasRoute}
-          allLocations={allLocations} floorNav={floorNav} voice={voice}
-          outsideCampus={outsideCampus} tracking={tracking}
-          showInstructions={showInstructions}
-          onDestSelect={handleDestSelect} onOriginSelect={handleOriginSelect}
-          onUseGPS={handleUseGPS} onStartNav={startNavigation} onStartSim={startSimulation}
-          onExitNav={exitNavigation} onClearAll={clearAll} onToggleAccessible={toggleAccessible}
-          onToggleInstructions={() => setShowInstructions(s => !s)}
+          {...sharedProps}
           onRecenter={() => setRecenterTrigger(t => t + 1)}
-          gpsLoading={gpsLoading}
         />
       </div>
     </div>
   );
 }
 
-// ── Small floating action button ─────────────────────────────────────────────
+// ── MapFab ────────────────────────────────────────────────────────────────────
 function MapFab({ onClick, title, active, children }) {
   return (
     <button onClick={onClick} title={title}
@@ -343,14 +359,15 @@ function MapFab({ onClick, title, active, children }) {
   );
 }
 
-// ── Desktop sidebar ───────────────────────────────────────────────────────────
+// ── DesktopSidebar ────────────────────────────────────────────────────────────
 function DesktopSidebar(props) {
   const {
     mode, destination, origin, route, directions, routeError, accessible,
     nav, gpsError, gpsLoading, remainingDist, remainingMin, simMode,
-    isNavigating, hasRoute, allLocations, floorNav, voice, outsideCampus, tracking,
-    showInstructions, onDestSelect, onOriginSelect, onUseGPS, onStartNav, onStartSim,
-    onExitNav, onClearAll, onToggleAccessible, onToggleInstructions,
+    isNavigating, hasRoute, allLocations, floorNav, voice, outsideCampus,
+    showInstructions, onDestSelect, onOriginSelect, onUseGPS, onStartNav,
+    onStartDemo, onDemoNext, onDemoPrev, onDemoRestart, onExitNav, onClearAll,
+    onToggleAccessible, onToggleInstructions,
   } = props;
 
   return (
@@ -359,13 +376,18 @@ function DesktopSidebar(props) {
       <div className="px-5 py-4 shrink-0" style={{ borderBottom: '1px solid #e8edf5' }}>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-sm"
-            style={{ background: 'linear-gradient(135deg, #2563eb, #1d4ed8)' }}>
+            style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
             <Navigation size={18} className="text-white" />
           </div>
           <div className="flex-1 min-w-0">
             <p className="font-bold text-gray-900 text-sm leading-tight">AccessPath</p>
             <p className="text-xs leading-tight truncate" style={{ color: '#6b7280' }}>Sri Eshwar College of Engineering</p>
           </div>
+          {mode !== 'browse' && (
+            <button onClick={onClearAll} className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: '#f1f5f9' }}>
+              <ArrowLeft size={15} style={{ color: '#374151' }} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -388,18 +410,16 @@ function DesktopSidebar(props) {
               {gpsLoading ? 'Getting location…' : 'Use my current location'}
             </button>
             {gpsError && <ErrBanner msg={gpsError} />}
-            {outsideCampus && <ErrBanner msg="You are outside the campus. Please enter to start navigation." warn />}
+            {outsideCampus && <ErrBanner msg="You are outside the campus." warn />}
           </div>
         )}
 
-        {/* Accessible toggle */}
         {(mode === 'selectOrigin' || hasRoute) && !isNavigating && (
           <AccessToggle value={accessible} onToggle={onToggleAccessible} />
         )}
 
         {routeError && <ErrBanner msg={routeError} />}
 
-        {/* Route summary */}
         {hasRoute && !isNavigating && (
           <RouteSummaryCard route={route} origin={origin} destination={destination} onClear={onClearAll} />
         )}
@@ -408,22 +428,26 @@ function DesktopSidebar(props) {
         {hasRoute && !isNavigating && (
           <div className="flex flex-col gap-2">
             <button onClick={onStartNav}
-              className="w-full flex items-center justify-center gap-2 text-white text-sm font-bold py-3.5 rounded-2xl transition-all shadow-md"
-              style={{ background: 'linear-gradient(135deg, #2563eb, #1d4ed8)' }}>
+              className="w-full flex items-center justify-center gap-2 text-white text-sm font-bold py-3.5 rounded-2xl shadow-md"
+              style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
               <Navigation size={16} /> Start Navigation (GPS)
             </button>
-            <button onClick={onStartSim}
-              className="w-full flex items-center justify-center gap-2 text-sm font-semibold py-2.5 rounded-2xl transition-all"
+            <button onClick={onStartDemo}
+              className="w-full flex items-center justify-center gap-2 text-sm font-semibold py-2.5 rounded-2xl"
               style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }}>
-              <Play size={14} /> Demo Simulation
+              <Play size={14} /> Demo Mode (Step-by-Step)
             </button>
           </div>
         )}
 
-        {/* Active navigation */}
+        {/* Active navigation controls */}
         {isNavigating && (
-          <NavControls nav={nav} remainingDist={remainingDist} remainingMin={remainingMin}
-            simMode={simMode} voice={voice} onExit={onExitNav} />
+          <NavControls
+            nav={nav} remainingDist={remainingDist} remainingMin={remainingMin}
+            simMode={simMode} voice={voice} route={route}
+            onDemoNext={onDemoNext} onDemoPrev={onDemoPrev} onDemoRestart={onDemoRestart}
+            onExit={onExitNav}
+          />
         )}
 
         {/* Floor selector */}
@@ -431,7 +455,7 @@ function DesktopSidebar(props) {
           <FloorSelector floors={floorNav.routeFloors} active={floorNav.activeFloor} onSelect={floorNav.goToFloor} />
         )}
 
-        {/* Written directions */}
+        {/* Route instructions toggle – only one place */}
         {hasRoute && (
           <div>
             <button onClick={onToggleInstructions}
@@ -439,7 +463,7 @@ function DesktopSidebar(props) {
               style={{ background: showInstructions ? '#eff6ff' : '#f8faff', border: '1px solid #e0e8ff' }}>
               <div className="flex items-center gap-2">
                 <List size={14} style={{ color: '#2563eb' }} />
-                <span className="text-xs font-semibold" style={{ color: '#2563eb' }}>Your Route</span>
+                <span className="text-xs font-semibold" style={{ color: '#2563eb' }}>Route Instructions</span>
                 <span className="text-xs px-1.5 py-0.5 rounded-full" style={{ background: '#dbeafe', color: '#1d4ed8' }}>{directions.length}</span>
               </div>
               {showInstructions ? <ChevronUp size={14} style={{ color: '#6b7280' }} /> : <ChevronDown size={14} style={{ color: '#6b7280' }} />}
@@ -452,14 +476,13 @@ function DesktopSidebar(props) {
           </div>
         )}
 
-        {/* Popular */}
         {mode === 'browse' && <PopularList allLocations={allLocations} onSelect={onDestSelect} />}
       </div>
     </div>
   );
 }
 
-// ── Directions panel ──────────────────────────────────────────────────────────
+// ── DirectionsPanel ───────────────────────────────────────────────────────────
 function DirectionsPanel({ directions, stepIndex, isNavigating, onClose }) {
   const listRef = useRef(null);
   useEffect(() => {
@@ -471,13 +494,18 @@ function DirectionsPanel({ directions, stepIndex, isNavigating, onClose }) {
 
   return (
     <div className="flex flex-col">
-      <div className="flex items-center justify-between px-4 py-3 shrink-0" style={{ borderBottom: '1px solid #e0e8ff', background: '#f0f7ff' }}>
+      <div className="flex items-center justify-between px-4 py-3 shrink-0"
+        style={{ borderBottom: '1px solid #e0e8ff', background: '#f0f7ff' }}>
         <div className="flex items-center gap-2">
           <Navigation size={14} style={{ color: '#2563eb' }} />
           <span className="font-bold text-sm" style={{ color: '#1e3a8a' }}>Your Route</span>
           <span className="text-xs px-2 py-0.5 rounded-full font-semibold" style={{ background: '#dbeafe', color: '#1d4ed8' }}>{directions.length} steps</span>
         </div>
-        {onClose && <button onClick={onClose} className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-blue-100 text-gray-400"><X size={14} /></button>}
+        {onClose && (
+          <button onClick={onClose} className="w-6 h-6 flex items-center justify-center rounded-lg text-gray-400">
+            <X size={14} />
+          </button>
+        )}
       </div>
       <div ref={listRef} className="overflow-y-auto" style={{ maxHeight: '50vh' }}>
         {directions.map((step, i) => {
@@ -499,7 +527,7 @@ function DirectionsPanel({ directions, stepIndex, isNavigating, onClose }) {
                   ? <CheckCircle2 size={18} style={{ color: '#16a34a' }} />
                   : active
                     ? <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ background: '#2563eb' }}><Icon size={10} color="white" /></div>
-                    : <div className="w-5 h-5 rounded-full border-2 flex items-center justify-center" style={{ borderColor: '#e2e8f0' }}><span className="text-xs font-bold" style={{ color: '#9ca3af' }}>{i+1}</span></div>
+                    : <div className="w-5 h-5 rounded-full border-2 flex items-center justify-center" style={{ borderColor: '#e2e8f0' }}><span className="text-xs font-bold" style={{ color: '#9ca3af' }}>{i + 1}</span></div>
                 }
                 {i < directions.length - 1 && <div className="w-px mt-1" style={{ height: 16, background: done ? '#bbf7d0' : '#e2e8f0' }} />}
               </div>
@@ -518,14 +546,94 @@ function DirectionsPanel({ directions, stepIndex, isNavigating, onClose }) {
   );
 }
 
-// ── Mobile overlay ────────────────────────────────────────────────────────────
+// ── NavControls ───────────────────────────────────────────────────────────────
+function NavControls({ nav, remainingDist, remainingMin, simMode, voice, route, onDemoNext, onDemoPrev, onDemoRestart, onExit }) {
+  if (nav.finished) {
+    return (
+      <div className="rounded-2xl p-5 text-center" style={{ background: 'linear-gradient(135deg,#f0fdf4,#dcfce7)', border: '1px solid #86efac' }}>
+        <div className="text-4xl mb-2">🎉</div>
+        <p className="font-bold text-green-800 text-base">You've Arrived!</p>
+        <p className="text-xs text-green-600 mt-1 mb-4">
+          {simMode ? 'Demo complete – destination reached.' : 'You have reached your destination.'}
+        </p>
+        <button onClick={onExit} className="w-full text-white text-sm font-bold py-3 rounded-2xl" style={{ background: 'linear-gradient(135deg,#16a34a,#15803d)' }}>Done</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      {simMode && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-xl" style={{ background: '#fffbeb', border: '1px solid #fcd34d' }}>
+          <span className="text-xs font-semibold" style={{ color: '#92400e' }}>🎬 Demo mode – not real GPS tracking</span>
+        </div>
+      )}
+
+      <div className="flex gap-2">
+        <StatChip icon={<Footprints size={13} />} label="Remaining" value={`${remainingDist ?? '—'}m`} color="#2563eb" bg="#eff6ff" />
+        <StatChip icon={<Clock size={13} />} label="ETA" value={`${remainingMin ?? '—'} min`} color="#16a34a" bg="#f0fdf4" />
+      </div>
+
+      <div className="h-2 rounded-full overflow-hidden" style={{ background: '#e0e8ff' }}>
+        <div className="h-full rounded-full transition-all duration-500"
+          style={{ width: `${nav.progress}%`, background: 'linear-gradient(90deg,#2563eb,#60a5fa)' }} />
+      </div>
+
+      {/* Demo step controls */}
+      {simMode && (
+        <div className="flex gap-2">
+          <button onClick={onDemoPrev} title="Previous step"
+            className="flex-1 flex items-center justify-center gap-1.5 text-xs font-semibold py-2.5 rounded-xl"
+            style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }}>
+            <SkipBack size={13} /> Prev
+          </button>
+          <button onClick={onDemoNext} title="Next step"
+            className="flex-1 flex items-center justify-center gap-1.5 text-xs font-bold py-2.5 rounded-xl text-white"
+            style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
+            <SkipForward size={13} /> Next Step
+          </button>
+          <button onClick={onDemoRestart} title="Restart"
+            className="w-10 h-10 rounded-xl flex items-center justify-center"
+            style={{ background: '#f1f5f9', border: '1px solid #e2e8f0' }}>
+            <RotateCcw size={14} style={{ color: '#475569' }} />
+          </button>
+        </div>
+      )}
+
+      {/* Pause/Resume + voice + exit */}
+      <div className="flex items-center gap-2">
+        {!simMode && (
+          <button onClick={() => nav.running ? nav.pause() : nav.resume()}
+            className="flex-1 flex items-center justify-center gap-2 text-white text-sm font-bold py-2.5 rounded-2xl"
+            style={{ background: nav.running ? 'linear-gradient(135deg,#f97316,#ea580c)' : 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
+            {nav.running ? <><Pause size={14} /> Pause</> : <><Play size={14} /> Resume</>}
+          </button>
+        )}
+        <button onClick={voice.toggle} title="Toggle voice"
+          className="w-10 h-10 rounded-2xl flex items-center justify-center"
+          style={{ background: voice.enabled ? '#eff6ff' : '#f1f5f9', border: `1px solid ${voice.enabled ? '#bfdbfe' : '#e2e8f0'}` }}>
+          {voice.enabled ? <Volume2 size={15} style={{ color: '#2563eb' }} /> : <VolumeX size={15} style={{ color: '#9ca3af' }} />}
+        </button>
+        <button onClick={onExit} title="Exit navigation"
+          className="w-10 h-10 rounded-2xl flex items-center justify-center"
+          style={{ background: '#fff1f2', border: '1px solid #fecdd3' }}>
+          <X size={15} style={{ color: '#ef4444' }} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── MobileOverlay ─────────────────────────────────────────────────────────────
 function MobileOverlay(props) {
   const {
     mode, destination, origin, route, directions, routeError, accessible,
     nav, gpsError, gpsLoading, remainingDist, remainingMin, simMode,
-    isNavigating, hasRoute, allLocations, floorNav, voice, outsideCampus, tracking,
-    showInstructions, onDestSelect, onOriginSelect, onUseGPS, onStartNav, onStartSim,
-    onExitNav, onClearAll, onToggleAccessible, onToggleInstructions, onRecenter,
+    isNavigating, hasRoute, allLocations, floorNav, voice, outsideCampus,
+    showInstructions, currentStep,
+    onDestSelect, onOriginSelect, onUseGPS, onStartNav, onStartDemo,
+    onDemoNext, onDemoPrev, onDemoRestart, onExitNav, onClearAll,
+    onToggleAccessible, onToggleInstructions, onRecenter,
   } = props;
 
   return (
@@ -533,29 +641,37 @@ function MobileOverlay(props) {
       {/* Top bar */}
       <div className="absolute top-0 left-0 right-0 z-30 p-3 flex items-center gap-2">
         {mode !== 'browse'
-          ? <button onClick={onClearAll} className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-md" style={{ background: 'white', border: '1px solid #e5e7eb' }}><ArrowLeft size={18} style={{ color: '#374151' }} /></button>
-          : <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-md" style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}><Navigation size={16} className="text-white" /></div>
+          ? <button onClick={onClearAll} className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-md"
+              style={{ background: 'white', border: '1px solid #e5e7eb' }}>
+              <ArrowLeft size={18} style={{ color: '#374151' }} />
+            </button>
+          : <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-md"
+              style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
+              <Navigation size={16} className="text-white" />
+            </div>
         }
 
-        {isNavigating && directions[nav.stepIndex]
-          ? <div className="flex-1 flex items-center gap-2 px-3 py-2 rounded-2xl shadow-md" style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
-              <span className="text-lg leading-none">{getStepEmoji(directions[nav.stepIndex]?.type)}</span>
-              <p className="text-white text-xs font-bold flex-1 truncate">{directions[nav.stepIndex]?.text}</p>
+        {isNavigating && currentStep
+          ? <div className="flex-1 flex items-center gap-2 px-3 py-2 rounded-2xl shadow-md"
+              style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
+              <span className="text-lg leading-none">{getStepEmoji(currentStep?.type)}</span>
+              <p className="text-white text-xs font-bold flex-1 truncate">{currentStep?.text}</p>
             </div>
           : <div className="flex-1"><DestinationDropdown value={destination} onSelect={onDestSelect} /></div>
         }
       </div>
 
-      {/* Outside campus banner */}
+      {/* Outside campus */}
       {outsideCampus && (
-        <div className="absolute top-16 left-3 right-3 z-30 rounded-2xl p-3 shadow-xl" style={{ background: '#fef3c7', border: '1px solid #f59e0b' }}>
+        <div className="absolute top-16 left-3 right-3 z-30 rounded-2xl p-3 shadow-xl"
+          style={{ background: '#fef3c7', border: '1px solid #f59e0b' }}>
           <p className="font-bold text-amber-900 text-xs mb-0.5">📍 You are outside Sri Eshwar College</p>
-          <p className="text-xs text-amber-800">Enter the campus to start navigation, or select a starting point manually.</p>
-          <button onClick={() => props.onClearAll()} className="mt-1.5 text-xs text-amber-700 underline">Dismiss</button>
+          <p className="text-xs text-amber-800">Enter the campus or select a starting point manually.</p>
+          <button onClick={onClearAll} className="mt-1.5 text-xs text-amber-700 underline">Dismiss</button>
         </div>
       )}
 
-      {/* Floating buttons */}
+      {/* Floating FABs */}
       <div className="absolute right-3 z-30 flex flex-col gap-2" style={{ bottom: 'calc(44vh + 12px)' }}>
         <MapFab onClick={onRecenter} title="Re-centre">
           <LocateFixed size={17} className={gpsLoading ? 'text-blue-600 animate-pulse' : 'text-gray-600'} />
@@ -586,7 +702,8 @@ function MobileOverlay(props) {
               {(mode === 'selectOrigin' || hasRoute) && !isNavigating && (
                 <>
                   <SearchBar placeholder="Search starting point…" value={origin?.name || ''} onSelect={onOriginSelect} onChange={() => {}} />
-                  <button onClick={onUseGPS} className="flex items-center gap-2 text-sm font-semibold px-4 py-2.5 rounded-xl" style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe' }}>
+                  <button onClick={onUseGPS} className="flex items-center gap-2 text-sm font-semibold px-4 py-2.5 rounded-xl"
+                    style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe' }}>
                     <LocateFixed size={15} /> {gpsLoading ? 'Getting location…' : 'Use my current location'}
                   </button>
                 </>
@@ -603,10 +720,12 @@ function MobileOverlay(props) {
                 <>
                   <RouteSummaryCard route={route} origin={origin} destination={destination} onClear={onClearAll} />
                   <div className="flex gap-2">
-                    <button onClick={onStartNav} className="flex-1 flex items-center justify-center gap-2 text-white text-sm font-bold py-3 rounded-2xl shadow-md" style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
+                    <button onClick={onStartNav} className="flex-1 flex items-center justify-center gap-2 text-white text-sm font-bold py-3 rounded-2xl shadow-md"
+                      style={{ background: 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
                       <Navigation size={15} /> Navigate
                     </button>
-                    <button onClick={onStartSim} className="flex-1 flex items-center justify-center gap-2 text-sm font-semibold py-3 rounded-2xl" style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }}>
+                    <button onClick={onStartDemo} className="flex-1 flex items-center justify-center gap-2 text-sm font-semibold py-3 rounded-2xl"
+                      style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }}>
                       <Play size={14} /> Demo
                     </button>
                   </div>
@@ -614,69 +733,17 @@ function MobileOverlay(props) {
               )}
 
               {isNavigating && (
-                <NavControls nav={nav} remainingDist={remainingDist} remainingMin={remainingMin}
-                  simMode={simMode} voice={voice} onExit={onExitNav} />
+                <NavControls
+                  nav={nav} remainingDist={remainingDist} remainingMin={remainingMin}
+                  simMode={simMode} voice={voice} route={route}
+                  onDemoNext={onDemoNext} onDemoPrev={onDemoPrev} onDemoRestart={onDemoRestart}
+                  onExit={onExitNav}
+                />
               )}
 
               {mode === 'browse' && <PopularList allLocations={allLocations} onSelect={onDestSelect} />}
             </div>
         }
-      </div>
-    </div>
-  );
-}
-
-// ── Navigation controls ───────────────────────────────────────────────────────
-function NavControls({ nav, remainingDist, remainingMin, simMode, voice, onExit }) {
-  if (nav.finished) {
-    return (
-      <div className="rounded-2xl p-5 text-center" style={{ background: 'linear-gradient(135deg,#f0fdf4,#dcfce7)', border: '1px solid #86efac' }}>
-        <div className="text-4xl mb-2">🎉</div>
-        <p className="font-bold text-green-800 text-base">You've Arrived!</p>
-        <p className="text-xs text-green-600 mt-1 mb-4">You have reached your destination.</p>
-        <button onClick={onExit} className="w-full text-white text-sm font-bold py-3 rounded-2xl" style={{ background: 'linear-gradient(135deg,#16a34a,#15803d)' }}>Done</button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      {simMode && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-xl" style={{ background: '#fffbeb', border: '1px solid #fcd34d' }}>
-          <span className="text-xs font-semibold" style={{ color: '#92400e' }}>🎬 Demo simulation – not real GPS</span>
-        </div>
-      )}
-
-      <div className="flex gap-2">
-        <StatChip icon={<Footprints size={13} />} label="Remaining" value={`${remainingDist ?? '—'}m`} color="#2563eb" bg="#eff6ff" />
-        <StatChip icon={<Clock size={13} />} label="ETA" value={`${remainingMin ?? '—'} min`} color="#16a34a" bg="#f0fdf4" />
-      </div>
-
-      <div className="h-2 rounded-full overflow-hidden" style={{ background: '#e0e8ff' }}>
-        <div className="h-full rounded-full transition-all duration-500" style={{ width: `${nav.progress}%`, background: 'linear-gradient(90deg,#2563eb,#60a5fa)' }} />
-      </div>
-
-      <div className="flex items-center gap-2">
-        <button onClick={() => nav.running ? nav.pause() : nav.resume()}
-          className="flex-1 flex items-center justify-center gap-2 text-white text-sm font-bold py-2.5 rounded-2xl transition-all"
-          style={{ background: nav.running ? 'linear-gradient(135deg,#f97316,#ea580c)' : 'linear-gradient(135deg,#2563eb,#1d4ed8)' }}>
-          {nav.running ? <><Pause size={14} /> Pause</> : <><Play size={14} /> Resume</>}
-        </button>
-        <button onClick={nav.nextStep} title="Next step"
-          className="w-10 h-10 rounded-2xl flex items-center justify-center transition-all"
-          style={{ background: '#f1f5f9', border: '1px solid #e2e8f0' }}>
-          <SkipForward size={15} style={{ color: '#475569' }} />
-        </button>
-        <button onClick={voice.toggle} title="Toggle voice"
-          className="w-10 h-10 rounded-2xl flex items-center justify-center transition-all"
-          style={{ background: voice.enabled ? '#eff6ff' : '#f1f5f9', border: `1px solid ${voice.enabled ? '#bfdbfe' : '#e2e8f0'}` }}>
-          {voice.enabled ? <Volume2 size={15} style={{ color: '#2563eb' }} /> : <VolumeX size={15} style={{ color: '#9ca3af' }} />}
-        </button>
-        <button onClick={onExit} title="Exit navigation"
-          className="w-10 h-10 rounded-2xl flex items-center justify-center transition-all"
-          style={{ background: '#fff1f2', border: '1px solid #fecdd3' }}>
-          <X size={15} style={{ color: '#ef4444' }} />
-        </button>
       </div>
     </div>
   );
@@ -689,7 +756,8 @@ function Label({ children }) {
 
 function ErrBanner({ msg, warn }) {
   return (
-    <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl" style={{ background: warn ? '#fffbeb' : '#fff1f2', border: `1px solid ${warn ? '#fcd34d' : '#fecdd3'}` }}>
+    <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl"
+      style={{ background: warn ? '#fffbeb' : '#fff1f2', border: `1px solid ${warn ? '#fcd34d' : '#fecdd3'}` }}>
       <AlertCircle size={13} style={{ color: warn ? '#d97706' : '#ef4444', marginTop: 1, flexShrink: 0 }} />
       <p className="text-xs" style={{ color: warn ? '#92400e' : '#dc2626' }}>{msg}</p>
     </div>
@@ -700,7 +768,8 @@ function AccessToggle({ value, onToggle }) {
   return (
     <button onClick={onToggle} className="flex items-center gap-2.5 w-full text-left px-1">
       <div className="w-10 h-5 rounded-full transition-colors relative shrink-0" style={{ background: value ? '#2563eb' : '#d1d5db' }}>
-        <div className="absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform" style={{ transform: value ? 'translateX(20px)' : 'translateX(2px)' }} />
+        <div className="absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform"
+          style={{ transform: value ? 'translateX(20px)' : 'translateX(2px)' }} />
       </div>
       <span className="text-xs" style={{ color: '#6b7280' }}>Accessible route (avoid stairs)</span>
     </button>
@@ -781,8 +850,4 @@ function PopularList({ allLocations, onSelect }) {
       </div>
     </div>
   );
-}
-
-function getStepEmoji(type) {
-  return { start:'🟢', walk:'🚶', turn:'↩️', stairs:'🪜', elevator:'🛗', enter:'🚪', arrive:'📍' }[type] || '🚶';
 }

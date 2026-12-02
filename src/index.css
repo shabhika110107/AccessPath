@@ -7,20 +7,22 @@
 
 .leaflet-container { width: 100%; height: 100%; }
 
+@keyframes userPulse {
+  0%, 100% { transform: scale(1); opacity: 0.6; }
+  50% { transform: scale(1.8); opacity: 0; }
+}
+
 .step-active { background: #eff6ff; border-left: 3px solid #2563eb; }
 .step-done { opacity: 0.5; }
-
-@keyframes pulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.4); opacity: 0.6; }
-}
 
 .leaflet-popup-content-wrapper {
   border-radius: 12px !important;
   box-shadow: 0 4px 20px rgba(0,0,0,0.15) !important;
 }
 
-/* Hide OSM attribution clutter on small screens */
+/* Keep leaflet controls above map tiles */
+.leaflet-control-zoom { display: none; }
+
 @media (max-width: 640px) {
   .leaflet-control-attribution { font-size: 8px; }
 }
