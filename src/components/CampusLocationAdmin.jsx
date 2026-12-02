@@ -1,15 +1,18 @@
 import { useState } from 'react';
 import { Check, ExternalLink, MapPin, Pencil } from 'lucide-react';
 import { getCampusDestinations, saveCampusDestination } from '../services/campusDestinationService.js';
+import { getCampusScenes, saveCampusScenes } from '../services/campusSceneService.js';
 
 export default function CampusLocationAdmin({ onToast }) {
   const [destinations, setDestinations] = useState(() => getCampusDestinations());
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
+  const [scenes, setScenes] = useState(() => getCampusScenes());
 
   function edit(destination) {
     setEditing(destination.id);
-    setForm({ ...destination });
+    const scene = scenes.find(item => item.id === destination.id);
+    setForm({ ...destination, ...scene, connectedSceneIds: scene?.connectedSceneIds || [] });
   }
 
   function save() {
@@ -28,6 +31,26 @@ export default function CampusLocationAdmin({ onToast }) {
       locationVerified,
       panoramaAvailable: Boolean(form.tourUrl || form.scene),
     });
+    const nextScenes = scenes.map(scene => scene.id === form.id
+      ? {
+          ...scene,
+          name: form.name,
+          building: form.building,
+          floor: form.floor,
+          officialTourUrl: form.tourUrl,
+          panoramaReference: form.scene,
+          gpsLatitude: latitude,
+          gpsLongitude: longitude,
+          navigationNodeId: form.navigationNodeId,
+          entryPoint: form.entryPoint || null,
+          exitPoints: form.exitPoints ? form.exitPoints.split(',').map(value => value.trim()).filter(Boolean) : [],
+          connectedSceneIds: form.connectedSceneIds || [],
+          verified: locationVerified,
+        }
+      : scene
+    );
+    saveCampusScenes(nextScenes);
+    setScenes(nextScenes);
     setDestinations(getCampusDestinations());
     setEditing(null);
     setForm({});
@@ -80,6 +103,26 @@ export default function CampusLocationAdmin({ onToast }) {
               <label className="text-xs text-slate-500 sm:col-span-2">Official tour URL<input className="mt-1 w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" value={form.tourUrl || ''} onChange={e => setForm(v => ({ ...v, tourUrl:e.target.value }))} /></label>
               <label className="text-xs text-slate-500 sm:col-span-2">Tour scene identifier<input className="mt-1 w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" value={form.scene || ''} onChange={e => setForm(v => ({ ...v, scene:e.target.value }))} /></label>
               <label className="text-xs text-slate-500 sm:col-span-2">Approved floor plan URL<input className="mt-1 w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" value={form.floorPlanUrl || ''} onChange={e => setForm(v => ({ ...v, floorPlanUrl:e.target.value }))} /></label>
+              <label className="text-xs text-slate-500">Entry point<input className="mt-1 w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" value={form.entryPoint || ''} onChange={e => setForm(v => ({ ...v, entryPoint:e.target.value }))} /></label>
+              <label className="text-xs text-slate-500">Exit points (comma-separated)<input className="mt-1 w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" value={form.exitPoints?.join?.(',') || form.exitPoints || ''} onChange={e => setForm(v => ({ ...v, exitPoints:e.target.value }))} /></label>
+              <fieldset className="sm:col-span-2">
+                <legend className="mb-2 text-xs text-slate-500">Verified connected scenes</legend>
+                <div className="max-h-32 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3">
+                  {scenes.map(scene => (
+                    <label key={scene.id} className="flex items-center gap-2 text-xs text-slate-700">
+                      <input type="checkbox"
+                        checked={(form.connectedSceneIds || []).includes(scene.id)}
+                        onChange={e => setForm(v => ({
+                          ...v,
+                          connectedSceneIds: e.target.checked
+                            ? [...(v.connectedSceneIds || []), scene.id]
+                            : (v.connectedSceneIds || []).filter(id => id !== scene.id)
+                        }))} />
+                      {scene.name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               <label className="sm:col-span-2 flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" checked={Boolean(form.locationVerified)} onChange={e => setForm(v => ({ ...v, locationVerified:e.target.checked }))} />
                 Publish only after coordinate verification

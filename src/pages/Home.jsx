@@ -1,14 +1,15 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   Navigation, LocateFixed, AlertCircle, ArrowLeft, List, Play, Pause,
   SkipForward, SkipBack, X, Volume2, VolumeX, RefreshCw, Clock, Footprints,
-  ArrowRight, ArrowUp, CornerUpRight, CornerUpLeft, MoveUp, Layers,
+  ArrowRight, ArrowUp, CornerUpRight, MoveUp, Layers,
   ChevronUp, ChevronDown, MapPin, CheckCircle2, RotateCcw,
 } from 'lucide-react';
-import MapView from '../components/MapView.jsx';
 import DestinationDropdown from '../components/DestinationDropdown.jsx';
 import LocationCard from '../components/LocationCard.jsx';
 import CampusTourViewer from '../components/CampusTourViewer.jsx';
+import CampusTourMain from '../components/CampusTourMain.jsx';
+import { getSceneForDestination, findVerifiedSceneForPosition, calculateVerifiedSceneRoute } from '../services/campusSceneService.js';
 import SearchBar from '../components/SearchBar.jsx';
 import { dijkstra } from '../algorithms/dijkstra.js';
 import { generateDirections } from '../algorithms/directions.js';
@@ -76,6 +77,8 @@ export default function Home() {
   const [campusStatus, setCampusStatus] = useState(null); // null | 'inside' | 'outside' | 'uncertain'
   const [showGpsPanel, setShowGpsPanel] = useState(false);
   const [tourDestination, setTourDestination] = useState(null);
+  const [currentScene, setCurrentScene] = useState(null);
+  const [sceneRoute, setSceneRoute] = useState([]);
   const simRef = useRef(null);
   const prevStepRef = useRef(-1);
 
@@ -158,6 +161,11 @@ export default function Home() {
     if (!result) { setRouteError('No route found. Try disabling accessible-only mode.'); return; }
     setRouteError('');
     setRoute(result);
+    const visualRoute = calculateVerifiedSceneRoute(
+      getSceneForDestination(orig)?.id,
+      getSceneForDestination(dest)?.id
+    );
+    setSceneRoute(visualRoute || []);
     const dirs = generateDirections(result.path);
     setDirections(dirs);
     setMode('route');
@@ -170,6 +178,7 @@ export default function Home() {
   function handleDestSelect(loc) {
     if (!loc) { setDestination(null); return; }
     setDestination(loc);
+    setCurrentScene(getSceneForDestination(loc));
     setMode('selectOrigin');
   }
 
@@ -196,6 +205,8 @@ export default function Home() {
     const check = checkCampusBoundary(gpsLoc.lat, gpsLoc.lng, gpsAccuracy || 0);
     setCampusStatus(check.status);
     setOutsideCampus(check.outside === true);
+    const verifiedScene = findVerifiedSceneForPosition(gpsLoc.lat, gpsLoc.lng);
+    if (verifiedScene?.scene) setCurrentScene(verifiedScene.scene);
 
     // Only auto-set origin if user clicked "Use my location" and we are confidently inside
     if (mode === 'selectOrigin' && !origin && check.inside) {
@@ -328,40 +339,71 @@ export default function Home() {
     onExitNav: exitNavigation, onClearAll: clearAll, onToggleAccessible: toggleAccessible,
     onToggleInstructions: () => setShowInstructions(s => !s),
     onViewTour: setTourDestination,
+    currentScene, sceneRoute,
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex" style={{ fontFamily: "'Inter', system-ui, sans-serif" }}>
-      {/* Desktop sidebar */}
-      <aside className="hidden md:flex flex-col w-80 lg:w-96 shrink-0 overflow-hidden"
-        style={{ background: 'linear-gradient(180deg,#f8faff 0%,#ffffff 100%)', borderRight: '1px solid #e8edf5', boxShadow: '2px 0 12px rgba(37,99,235,0.06)' }}>
-        <DesktopSidebar {...sharedProps} />
-      </aside>
+    <div className="h-screen w-screen overflow-hidden relative" style={{ fontFamily: "'Inter', system-ui, sans-serif" }}>
+      <CampusTourMain
+        destination={destination}
+        currentScene={currentScene}
+        gpsLoc={realUserPos}
+        gpsAccuracy={gpsAccuracy}
+        isNavigating={isNavigating}
+        currentStep={currentStep}
+        routeError={routeError}
+        nextScene={sceneRoute?.[1] || sceneRoute?.[0] || null}
+        voice={voice}
+        onToggleInstructions={() => setShowInstructions(s => !s)}
+        onUseGPS={handleUseGPS}
+      >
+        <div className="hidden md:block w-full max-w-md">
+          <DestinationDropdown value={destination} onSelect={handleDestSelect} />
+        </div>
+      </CampusTourMain>
 
-      {/* Map */}
-      <div className="flex-1 relative">
-        <MapView
-          routePath={route?.path}
-          origin={origin}
-          destination={destination}
-          currentNodeId={currentNodeId}
-          userPos={realUserPos}
-          gpsAccuracy={gpsAccuracy}
-          isNavigating={isNavigating && !simMode}
-          recenterTrigger={recenterTrigger}
-        />
+      {destination && (
+        <div className="hidden md:block absolute left-4 top-32 z-[24] w-80">
+          <LocationCard
+            location={destination}
+            onFindRoute={handleDestinationFindRoute}
+            onViewTour={setTourDestination}
+            onClose={clearAll}
+          />
+          {(mode === 'selectOrigin' || hasRoute) && !isNavigating && (
+            <div className="mt-2 rounded-2xl bg-white/95 p-3 shadow-xl backdrop-blur">
+              <SearchBar placeholder="Search starting point…" value={origin?.name || ''} onSelect={handleOriginSelect} onChange={() => {}} />
+              <button onClick={handleUseGPS}
+                className="mt-2 w-full flex items-center gap-2 rounded-xl bg-blue-50 px-3 py-2.5 text-xs font-semibold text-blue-700">
+                <LocateFixed size={13} /> {gpsLoading ? 'Getting location…' : 'Use my current location'}
+              </button>
+              {routeError && <ErrBanner msg={routeError} />}
+              {hasRoute && (
+                <button onClick={startNavigation}
+                  className="mt-2 w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white">
+                  <Navigation size={15} /> Start Navigation
+                </button>
+              )}
+            </div>
+          )}
 
-        {/* Desktop map FABs */}
-        <div className="hidden md:flex absolute bottom-6 right-4 z-20 flex-col gap-2">
-          <MapFab onClick={() => setRecenterTrigger(t => t + 1)} title="Re-centre">
-            <LocateFixed size={18} className={gpsLoading ? 'text-blue-600 animate-pulse' : 'text-gray-600'} />
-          </MapFab>
-          {hasRoute && (
-            <MapFab onClick={() => setShowInstructions(s => !s)} title="Route instructions" active={showInstructions}>
-              <List size={18} />
-            </MapFab>
+          {showInstructions && hasRoute && (
+            <div className="hidden md:block absolute bottom-4 right-4 z-[25] w-96 max-h-[60vh] overflow-y-auto rounded-2xl bg-white shadow-2xl">
+              <DirectionsPanel directions={directions} stepIndex={nav.stepIndex} isNavigating={isNavigating} onClose={() => setShowInstructions(false)} />
+            </div>
+          )}
+          {isNavigating && (
+            <div className="mt-2 rounded-2xl bg-white/95 p-3 shadow-xl backdrop-blur">
+              <NavControls
+                nav={nav} remainingDist={remainingDist} remainingMin={remainingMin}
+                simMode={simMode} voice={voice} route={route}
+                onDemoNext={demoNext} onDemoPrev={demoPrev} onDemoRestart={demoRestart}
+                onExit={exitNavigation}
+              />
+            </div>
           )}
         </div>
+      )}
 
         {/* Wrong-direction banner */}
         {isNavigating && tracking.isWrongDirection && !simMode && (
@@ -405,7 +447,6 @@ export default function Home() {
         {tourDestination && (
           <CampusTourViewer destination={tourDestination} onClose={() => setTourDestination(null)} />
         )}
-      </div>
     </div>
   );
 }
