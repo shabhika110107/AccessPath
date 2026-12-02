@@ -2,6 +2,7 @@
 // CAMPUS_CENTER: verified reference from OpenStreetMap way/636915223
 // Building coordinates are PROVISIONAL offsets from the verified centre.
 // They require on-site GPS verification before production use.
+import { getCampusDestinations } from '../services/campusDestinationService.js';
 
 export const CAMPUS_CENTER = [10.82696, 77.06015]; // verified OSM reference
 
@@ -72,42 +73,20 @@ export const categoryConfig = {
   parking:    { color: '#6b7280', icon: 'Car',       label: 'Parking' },
   office:     { color: '#374151', icon: 'Briefcase', label: 'Office' },
   seminar:    { color: '#0891b2', icon: 'Users',     label: 'Seminar Hall' },
+  facility:   { color: '#64748b', icon: 'Building2', label: 'Campus Facility' },
+  meeting:    { color: '#9333ea', icon: 'Users',     label: 'Meeting Facility' },
 };
 
 // Searchable index combining buildings and rooms
 export function getAllLocations() {
-  const locs = [];
-  buildings.forEach(b => {
-    locs.push({
-      id: b.id,
-      name: b.name,
-      category: b.category,
-      building: b.name,
-      buildingId: b.id,
-      floor: null,
-      floorLabel: null,
-      description: b.description,
-      lat: b.lat,
-      lng: b.lng,
-      nodeId: b.id,
-    });
-  });
-  rooms.forEach(r => {
-    const bld = buildings.find(b => b.id === r.buildingId);
-    locs.push({
-      id: r.id,
-      name: r.name,
-      roomNo: r.roomNo,
-      category: r.category,
-      building: bld?.name || '',
-      buildingId: r.buildingId,
-      floor: r.floor,
-      floorLabel: r.floor === 0 ? 'Ground Floor' : `Floor ${r.floor}`,
-      description: r.description,
-      lat: bld?.lat,
-      lng: bld?.lng,
-      nodeId: r.id,
-    });
-  });
-  return locs;
+  return getCampusDestinations().map(destination => ({
+    ...destination,
+    floorLabel: destination.floor == null
+      ? null
+      : destination.floor === 0
+        ? 'Ground Floor'
+        : `Floor ${destination.floor}`,
+    lat: destination.locationVerified ? destination.latitude : null,
+    lng: destination.locationVerified ? destination.longitude : null,
+  }));
 }

@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import MapView from '../components/MapView.jsx';
 import DestinationDropdown from '../components/DestinationDropdown.jsx';
+import LocationCard from '../components/LocationCard.jsx';
+import CampusTourViewer from '../components/CampusTourViewer.jsx';
 import SearchBar from '../components/SearchBar.jsx';
 import { dijkstra } from '../algorithms/dijkstra.js';
 import { generateDirections } from '../algorithms/directions.js';
@@ -73,6 +75,7 @@ export default function Home() {
   const [outsideCampus, setOutsideCampus] = useState(false);
   const [campusStatus, setCampusStatus] = useState(null); // null | 'inside' | 'outside' | 'uncertain'
   const [showGpsPanel, setShowGpsPanel] = useState(false);
+  const [tourDestination, setTourDestination] = useState(null);
   const simRef = useRef(null);
   const prevStepRef = useRef(-1);
 
@@ -141,6 +144,12 @@ export default function Home() {
   }
 
   function calcRoute(orig, dest, acc) {
+    if (!dest?.locationVerified || dest.latitude == null || dest.longitude == null) {
+      setRouteError('Location mapping pending verification.');
+      setRoute(null);
+      setDirections([]);
+      return;
+    }
     const startId = findNodeId(orig);
     const endId = findNodeId(dest);
     if (!startId || !endId) { setRouteError('Could not find navigation nodes for these locations.'); return; }
@@ -160,6 +169,11 @@ export default function Home() {
 
   function handleDestSelect(loc) {
     if (!loc) { setDestination(null); return; }
+    setDestination(loc);
+    setMode('selectOrigin');
+  }
+
+  function handleDestinationFindRoute(loc) {
     setDestination(loc);
     setMode('selectOrigin');
   }
@@ -308,10 +322,12 @@ export default function Home() {
     showGpsPanel, onToggleGpsPanel: () => setShowGpsPanel(s => !s),
     onDismissCampusStatus: () => setCampusStatus(null),
     onDestSelect: handleDestSelect, onOriginSelect: handleOriginSelect,
+    onFindRoute: handleDestinationFindRoute,
     onUseGPS: handleUseGPS, onStartNav: startNavigation, onStartDemo: startDemo,
     onDemoNext: demoNext, onDemoPrev: demoPrev, onDemoRestart: demoRestart,
     onExitNav: exitNavigation, onClearAll: clearAll, onToggleAccessible: toggleAccessible,
     onToggleInstructions: () => setShowInstructions(s => !s),
+    onViewTour: setTourDestination,
   };
 
   return (
@@ -386,6 +402,9 @@ export default function Home() {
           {...sharedProps}
           onRecenter={() => setRecenterTrigger(t => t + 1)}
         />
+        {tourDestination && (
+          <CampusTourViewer destination={tourDestination} onClose={() => setTourDestination(null)} />
+        )}
       </div>
     </div>
   );
@@ -419,6 +438,7 @@ function DesktopSidebar(props) {
     onDestSelect, onOriginSelect, onUseGPS, onStartNav,
     onStartDemo, onDemoNext, onDemoPrev, onDemoRestart, onExitNav, onClearAll,
     onToggleAccessible, onToggleInstructions,
+    onViewTour, onFindRoute,
   } = props;
 
   return (
@@ -448,6 +468,15 @@ function DesktopSidebar(props) {
           <Label>Where do you want to go?</Label>
           <DestinationDropdown value={destination} onSelect={onDestSelect} />
         </div>
+
+        {destination && (
+          <LocationCard
+            location={destination}
+            onFindRoute={onFindRoute}
+            onViewTour={onViewTour}
+            onClose={onClearAll}
+          />
+        )}
 
         {/* Origin */}
         {(mode === 'selectOrigin' || hasRoute) && !isNavigating && (
@@ -750,6 +779,7 @@ function MobileOverlay(props) {
     onDestSelect, onOriginSelect, onUseGPS, onStartNav, onStartDemo,
     onDemoNext, onDemoPrev, onDemoRestart, onExitNav, onClearAll,
     onToggleAccessible, onToggleInstructions, onRecenter,
+    onViewTour, onFindRoute,
   } = props;
 
   return (
@@ -822,6 +852,15 @@ function MobileOverlay(props) {
               <DirectionsPanel directions={directions} stepIndex={nav.stepIndex} isNavigating={isNavigating} onClose={onToggleInstructions} />
             </div>
           : <div className="overflow-y-auto px-4 pb-5 pt-1 flex flex-col gap-3" style={{ maxHeight: 'calc(44vh - 20px)' }}>
+
+              {destination && mode === 'selectOrigin' && (
+                <LocationCard
+                  location={destination}
+                  onFindRoute={onFindRoute}
+                  onViewTour={onViewTour}
+                  onClose={onClearAll}
+                />
+              )}
 
               {(mode === 'selectOrigin' || hasRoute) && !isNavigating && (
                 <>

@@ -102,6 +102,15 @@ function nodeLatLng(nodeId) {
 
 function locLatLng(loc) {
   if (!loc) return null;
+  if (loc.locationVerified && loc.latitude != null && loc.longitude != null) {
+    return [Number(loc.latitude), Number(loc.longitude)];
+  }
+  if (loc.locationVerified && loc.lat != null && loc.lng != null) {
+    return [Number(loc.lat), Number(loc.lng)];
+  }
+  if (loc.locationVerified) {
+    return null;
+  }
   const id = loc.nodeId || loc.id || loc.buildingId;
   return nodeLatLng(id);
 }

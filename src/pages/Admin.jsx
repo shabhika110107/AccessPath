@@ -4,12 +4,15 @@ import { ArrowLeft, Building2, DoorOpen, GitBranch, Upload, Trash2, Edit3, Plus,
 import { buildings, rooms } from '../data/campusData.js';
 import { nodes } from '../data/graphData.js';
 import { logout } from '../services/authService.js';
+import CampusLocationAdmin from '../components/CampusLocationAdmin.jsx';
+import { MapPin } from 'lucide-react';
 
 const TABS = [
   { id: 'buildings', label: 'Buildings', icon: Building2 },
   { id: 'rooms', label: 'Rooms', icon: DoorOpen },
   { id: 'nodes', label: 'Nav Nodes', icon: GitBranch },
   { id: 'upload', label: 'Upload', icon: Upload },
+  { id: 'tour', label: 'Tour Destinations', icon: MapPin },
 ];
 
 function Toast({ msg }) {
@@ -174,6 +177,10 @@ export default function Admin() {
               </div>
             </div>
           </div>
+        )}
+
+        {tab === 'tour' && (
+          <CampusLocationAdmin onToast={showToast} />
         )}
 
         {/* Upload tab */}

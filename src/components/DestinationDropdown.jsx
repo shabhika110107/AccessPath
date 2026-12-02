@@ -39,7 +39,8 @@ export default function DestinationDropdown({ value, onSelect, placeholder = 'Wh
         l.name.toLowerCase().includes(query.toLowerCase()) ||
         l.building?.toLowerCase().includes(query.toLowerCase()) ||
         l.category?.toLowerCase().includes(query.toLowerCase()) ||
-        l.roomNo?.toLowerCase().includes(query.toLowerCase())
+    l.floorLabel?.toLowerCase().includes(query.toLowerCase()) ||
+    l.description?.toLowerCase().includes(query.toLowerCase())
       )
     : allLocs;
 
@@ -130,6 +131,10 @@ export default function DestinationDropdown({ value, onSelect, placeholder = 'Wh
                       <p className="text-xs text-gray-400 truncate">
                         {loc.building}{loc.floorLabel ? ` · ${loc.floorLabel}` : ''}
                       </p>
+                      <p className="text-[11px] text-gray-400 truncate">
+                        {categoryConfig[loc.category]?.label || loc.category}
+                        {loc.panoramaAvailable ? ' · 360° available' : ' · Tour unavailable'}
+                      </p>
                     </div>
                     {value?.id === loc.id && <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />}
                   </button>
@@ -138,8 +143,8 @@ export default function DestinationDropdown({ value, onSelect, placeholder = 'Wh
             ))}
           </div>
 
-          <div className="px-4 py-2 border-t border-gray-100 bg-amber-50 shrink-0">
-            <p className="text-xs text-amber-600">⚠ Sample data – illustrative locations only</p>
+          <div className="px-4 py-2 border-t border-gray-100 bg-slate-50 shrink-0">
+            <p className="text-xs text-slate-500">Official campus-tour catalogue · Coordinates require verification</p>
           </div>
         </div>
       )}

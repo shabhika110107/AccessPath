@@ -1,7 +1,7 @@
-import { MapPin, Navigation, X, Building2, Layers, Tag, Info } from 'lucide-react';
+import { MapPin, Navigation, X, Building2, Layers, Tag, Info, Rotate3D } from 'lucide-react';
 import { categoryConfig } from '../data/campusData.js';
 
-export default function LocationCard({ location, onFindRoute, onClose }) {
+export default function LocationCard({ location, onFindRoute, onClose, onViewTour }) {
   if (!location) return null;
   const cfg = categoryConfig[location.category] || categoryConfig['academic'];
 
@@ -49,23 +49,36 @@ export default function LocationCard({ location, onFindRoute, onClose }) {
         )}
       </div>
 
-      {/* Demo badge */}
-      <div className="mx-4 mb-3 px-2 py-1 bg-amber-50 border border-amber-200 rounded-lg">
-        <p className="text-xs text-amber-700">⚠ Sample data – not verified location</p>
-      </div>
+      {location.locationVerified
+        ? <div className="mx-4 mb-3 px-2 py-1 bg-green-50 border border-green-200 rounded-lg">
+            <p className="text-xs text-green-700">✓ Verified location</p>
+          </div>
+        : <div className="mx-4 mb-3 px-2 py-1 bg-amber-50 border border-amber-200 rounded-lg">
+            <p className="text-xs text-amber-700">Location mapping pending verification.</p>
+          </div>
+      }
 
       {/* Action */}
-      {onFindRoute && (
-        <div className="px-4 pb-4">
+      <div className="px-4 pb-4 flex gap-2">
+        {location.panoramaAvailable && onViewTour && (
+          <button
+            onClick={() => onViewTour(location)}
+            className="flex-1 flex items-center justify-center gap-2 border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-sm font-medium py-2.5 rounded-xl transition-colors"
+          >
+            <Rotate3D size={16} /> View 360° Campus Tour
+          </button>
+        )}
+        {onFindRoute && (
           <button
             onClick={() => onFindRoute(location)}
-            className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium py-2.5 rounded-xl transition-colors"
+            disabled={!location.locationVerified}
+            className="flex-1 flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-sm font-medium py-2.5 rounded-xl transition-colors"
           >
             <Navigation size={16} />
             Find Route
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
